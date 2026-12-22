@@ -51,7 +51,7 @@ function cloneGame(to: string): void {
 }
 
 function fixerSettings(s: Omit<Scratch, "settingsFile">, o: ScratchOptions): Record<string, unknown> {
-  const caps = { model: "claude-opus-5-5", runsPerNight: 25, attemptsPerBug: 2, retryWaitSeconds: 1 };
+  const caps = { model: "claude-opus-5-5", runsPerNight: 25, attemptsPerBug: 2, retryWaitSeconds: 1, connectionRetrySeconds: 1 };
   if (o.real) return { program: "tirion", args: [], minutesPerRun: 15, ...caps };
   const plan = join(s.dir, "plan.json");
   const test = { file: "test/playtest-bug.test.ts", content: STAND_IN_TEST };

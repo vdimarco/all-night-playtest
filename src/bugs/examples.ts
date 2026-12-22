@@ -24,8 +24,15 @@ export function strength(f: Finding): number {
   return m ? Math.round((Number(m[1]) - Number(m[2])) * 100) / 100 : 0;
 }
 
-/** Longest or clearest first, then the shortest recording. */
-export const better = (a: Example, b: Example): boolean => a.strength > b.strength || (a.strength === b.strength && a.steps < b.steps);
+/**
+ * The earliest finding first: a replay costs as many steps as come before the
+ * finding, so an early one shrinks fast. Then the clearest, then the shortest recording.
+ */
+export function better(a: Example, b: Example): boolean {
+  if (a.time !== b.time) return a.time < b.time;
+  if (a.strength !== b.strength) return a.strength > b.strength;
+  return a.steps < b.steps;
+}
 
 const asExample = (e: LogEntry): Example | null => (e.step === "find" && e.bug && e.data ? (e.data as unknown as Example) : null);
 

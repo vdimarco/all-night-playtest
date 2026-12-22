@@ -68,7 +68,7 @@ function caseOf(o: JudgeOptions, input: JudgeInput, old: string): JudgeCase {
   const work = join(input.scratch, `${input.bug}-judge-work`);
   mkdirSync(work, { recursive: true });
   return {
-    input, old, work, cacheDir: o.cacheDir, variations: o.variations, probeSeeds: o.probeSeeds, sonar: o.sonar, games: {},
+    input, old, work, cacheDir: o.cacheDir, variations: o.variations, workers: o.workers, probeSeeds: o.probeSeeds, sonar: o.sonar, games: {},
     changes: changeSet(input.repo, input.worktree, input.base),
     nights: async (c) => ({ old: await oldNights(o, c.old), now: await playNights(o, c.input.worktree) }),
   };

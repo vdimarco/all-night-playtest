@@ -12,3 +12,9 @@ For each fixed bug, record the saved presses in the real game page twice, old ve
 Tests: the page-control script and the caption text as unit tests, and one full clip as a test that is skipped when Chromium is missing.
 
 Keep functions small. Do not commit or push. End with `npm run check`, then make a real clip for the seed 4, night 1 recording with the same version on both sides if there is no fix yet, and report its path, length and whether the hashes matched.
+
+Facts for this machine: start the browser with executablePath /usr/bin/chromium, because Playwright's own download is not installed and nothing may be installed. Use headless mode with software or GPU drawing, whichever gives a correct picture of the three.js scene. If your sandbox cannot start Chromium or open a local port, write everything, test what you can, and say exactly which command I should run.
+
+This prompt runs in a separate copy of the repo while another session works on src/night, src/shrink, src/judge and src/log. Change only src/film, src/night/steps/film.ts, src/cli/film.ts, package.json (one script line), and the new tests, so the two can be joined.
+
+A real fixed bug to film exists here: night/bugs/B001 (film-plan.json, shrunk.json), with the old version 1df3b88 and the new version a221545 on branch playtest/2026-12-22 in night/game. Make worktrees for the two versions under night/film-work, use night/game/node_modules for vite, and remove the worktrees afterwards. The first few minutes of that recording may be long: run the steps before the clip without drawing.

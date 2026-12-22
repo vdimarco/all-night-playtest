@@ -8,7 +8,8 @@
     "runsPerNight": 25,
     "minutesPerRun": 15,
     "attemptsPerBug": 2,
-    "retryWaitSeconds": 600
+    "retryWaitSeconds": 600,
+    "connectionRetrySeconds": 60
   },
   "players": {
     "workers": 4,

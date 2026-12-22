@@ -11,7 +11,8 @@ import { parseArgs } from "node:util";
 
 interface Plan {
   /** What run n does: script[n-1], else the last entry. */
-  script: ("sleep" | "75" | "fix" | "nothing")[];
+  /** "drop" makes the fix, then ends with exit 1 and a provider error, as a dropped connection does. */
+  script: ("sleep" | "75" | "fix" | "nothing" | "drop")[];
   /** Counts runs across processes. */
   countFile: string;
   /** One JSON line per run with the sorted variable names and the bug's prompt check. */
@@ -25,6 +26,7 @@ const { values } = parseArgs({
   options: {
     plan: { type: "string" }, cd: { type: "string" }, access: { type: "string" }, "shell-sandbox": { type: "string" },
     "prompt-permission-mode": { type: "string" }, format: { type: "string" }, timeout: { type: "string" }, prompt: { type: "string" },
+    resume: { type: "string" }, "no-resume-picker": { type: "boolean" },
   },
 });
 
@@ -42,10 +44,11 @@ const runNumber = (existsSync(plan.countFile) ? Number(readFileSync(plan.countFi
 writeFileSync(plan.countFile, String(runNumber));
 const action = plan.script[runNumber - 1] ?? plan.script.at(-1) ?? "fix";
 const prompt = readFileSync(values.prompt.slice(1), "utf8");
-appendFileSync(plan.envFile, `${JSON.stringify({ run: runNumber, env: Object.keys(process.env).sort(), cwd: process.cwd(), promptHasRule: prompt.includes("Rule:") })}\n`);
+appendFileSync(plan.envFile, `${JSON.stringify({ run: runNumber, env: Object.keys(process.env).sort(), cwd: process.cwd(), promptHasRule: prompt.includes("Rule:"), resume: values.resume ?? null })}\n`);
 
-function answer(status: string, text: string, code: number): never {
-  process.stdout.write(JSON.stringify({ schema_version: 1, session_id: `fake-${runNumber}`, outcome: { status }, exit_code: code, final_text: text, usage: { input_tokens: 10, output_tokens: 5 } }));
+function answer(status: string, text: string, code: number, error?: string): never {
+  const session = values.resume ?? `fake-${runNumber}`;
+  process.stdout.write(JSON.stringify({ schema_version: 1, session_id: session, outcome: { status }, exit_code: code, final_text: text, usage: { input_tokens: 10, output_tokens: 5 }, ...(error ? { error } : {}) }));
   process.exit(code);
 }
 
@@ -55,9 +58,12 @@ if (action === "nothing") answer("completed", "I looked and changed nothing.\nCH
 
 const file = join(values.cd, plan.edit.file);
 const src = readFileSync(file, "utf8");
-if (!src.includes(plan.edit.search)) fail(`search text not in ${plan.edit.file}`);
-writeFileSync(file, src.replace(plan.edit.search, plan.edit.replace));
+// A resumed session finds its own edit already there.
+const already = values.resume !== undefined && src.includes(plan.edit.replace);
+if (!already && !src.includes(plan.edit.search)) fail(`search text not in ${plan.edit.file}`);
+if (!already) writeFileSync(file, src.replace(plan.edit.search, plan.edit.replace));
 const testFile = join(values.cd, plan.test.file);
 mkdirSync(dirname(testFile), { recursive: true });
 writeFileSync(testFile, plan.test.content);
+if (action === "drop") answer("error", "", 1, "provider stream failed: Claude Code stopped before it answered");
 answer("completed", `Fixed it.\nCHANGED: ${plan.edit.file}: ${plan.edit.replace.slice(0, 60)}`, 0);

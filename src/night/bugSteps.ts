@@ -1,12 +1,12 @@
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { loadGame } from "../game/loader.ts";
-import { appendLog, readLog } from "../log/runLog.ts";
+import { tallyBugs } from "../bugs/examples.ts";
+import { compute } from "../compute/pool.ts";
+import { type LogEntry, appendLog, readLog } from "../log/runLog.ts";
 import type { Recording } from "../record/recording.ts";
 import type { Finding } from "../rules/types.ts";
-import { codeAround, placeMap } from "../referee/context.ts";
-import { replay } from "../run/night.ts";
-import { DEFAULT_SHRINK_LIMITS, sameBug, shrink } from "../shrink/shrink.ts";
+import { codeAround } from "../referee/context.ts";
+import { DEFAULT_SHRINK_LIMITS, sameBug } from "../shrink/shrink.ts";
 import { type BugState, type Blocked, type Outcome, bugDir, mustState, readRecording, updateState } from "./bugState.ts";
 import type { RunFiles } from "./files.ts";
 import { type FixerResult, runFixer } from "./fixer.ts";
@@ -59,10 +59,10 @@ function close(ctx: NightContext, s: BugState, outcome: Outcome): StepOut {
   return { bug: s.bug, next: "stop", outcome: String(outcome) };
 }
 
-/** The finding the recording gives on a checkout, if it is the same bug. */
+/** The finding the recording gives on a checkout, if it is the same bug. Replayed in a worker thread. */
 async function breaksOn(checkout: string, rec: Recording, want: Finding): Promise<Finding | null> {
-  const game = await loadGame(checkout);
-  return replay(rec, game).findings.find((f) => sameBug(want, f, DEFAULT_SHRINK_LIMITS.sameMetres)) ?? null;
+  const findings = await compute({ kind: "findings", checkout, recording: rec });
+  return findings.find((f) => sameBug(want, f, DEFAULT_SHRINK_LIMITS.sameMetres)) ?? null;
 }
 
 const bugIn = (message: string): string | null => /^Bug: (B\d{3,6})$/m.exec(message)?.[1] ?? null;
@@ -95,18 +95,45 @@ async function onTip(ctx: NightContext, s: BugState, rec: Recording, want: Findi
 
 const isOut = (v: Finding | StepOut): v is StepOut => "next" in v;
 
+interface Source {
+  recording: string;
+  want: Finding;
+}
+
+/** The recordings to shrink from, best first: the log's best example (earliest finding), then the job's first one. */
+export function shrinkSources(entries: readonly LogEntry[], s: BugState): Source[] {
+  const p = s.payload;
+  const best = tallyBugs(entries).get(s.bug)?.best;
+  const first = { recording: p.recording, want: p.finding };
+  if (!best || (best.recording === p.recording && best.time === p.finding.time)) return [first];
+  return [{ recording: best.recording, want: { ...p.finding, time: best.time, position: { x: best.x, z: best.z } } }, first];
+}
+
+/** The first source that still breaks on the tip, with the finding it gives there. The shrinker cuts it right after that finding first. */
+async function pickSource(ctx: NightContext, s: BugState): Promise<{ rec: Recording; finding: Finding } | null> {
+  for (const src of shrinkSources(readLog(ctx.files.log).entries, s)) {
+    const rec = readRecording(src.recording);
+    const f = await breaksOn(ctx.repo.dir, rec, src.want);
+    if (f) return { rec, finding: f };
+  }
+  return null;
+}
+
 export async function shrinkStep(ctx: NightContext, bug: string): Promise<StepOut> {
   const s = mustState(ctx.files, bug);
   log(ctx, "shrink", "start", bug);
-  const rec = readRecording(s.payload.recording);
-  const tip = await onTip(ctx, s, rec, s.payload.finding, "shrink");
-  if (isOut(tip)) return tip;
-  const game = await loadGame(ctx.repo.dir);
-  const r = shrink(rec, tip, (x) => replay(x, game).findings, ctx.settings.shrink);
+  const picked = await pickSource(ctx, s);
+  if (!picked) {
+    const tip = await onTip(ctx, s, readRecording(s.payload.recording), s.payload.finding, "shrink");
+    if (isOut(tip)) return tip;
+    throw new Error(`${bug}: the recording broke the rule on the tip only on the second replay`);
+  }
+  const r = await compute({ kind: "shrink", checkout: ctx.repo.dir, recording: picked.rec, finding: picked.finding, limits: ctx.settings.shrink });
   const file = join(bugDir(ctx.files, bug), "shrunk.json");
   writeFileSync(file, `${JSON.stringify(r.recording)}\n`);
   updateState(ctx.files, bug, { shrunk: file, finding: r.finding });
-  log(ctx, "shrink", "done", bug, { stepsBefore: r.stepsBefore, stepsAfter: r.stepsAfter, replays: r.replays, seconds: Math.round(r.seconds * 10) / 10, stoppedBy: r.stoppedBy });
+  const data = { seed: picked.rec.seed, findingTime: picked.finding.time, stepsBefore: r.stepsBefore, stepsAfter: r.stepsAfter, replays: r.replays, seconds: Math.round(r.seconds * 10) / 10, stoppedBy: r.stoppedBy };
+  log(ctx, "shrink", "done", bug, data);
   return { bug, next: "go" };
 }
 
@@ -114,11 +141,10 @@ export async function refereeStep(ctx: NightContext, bug: string): Promise<StepO
   const s = mustState(ctx.files, bug);
   const p = s.payload;
   const finding = s.finding ?? p.finding;
-  const game = await loadGame(ctx.repo.dir);
-  const map = placeMap(readRecording(s.shrunk ?? p.recording), game, finding);
+  const map = await compute({ kind: "place-map", checkout: ctx.repo.dir, recording: readRecording(s.shrunk ?? p.recording), finding });
   const code = codeAround(ctx.repo.dir, finding, p.situation.before);
   const a = await ctx.referee.decide({ bug, finding, situation: p.situation, seed: p.seed, night: p.night, style: p.style, code, map });
-  log(ctx, "referee", a.verdict, bug, { reason: a.reason });
+  log(ctx, "referee", a.verdict, bug, { reason: a.reason, ...(a.error ? { error: a.error } : {}) });
   if (a.verdict === "bug") return { bug, next: "go" };
   return close(ctx, s, a.verdict === "intended" ? "not-a-bug" : "needs-v");
 }
@@ -174,8 +200,35 @@ function planFix(ctx: NightContext, s: BugState): FixPlan | StepOut {
 }
 
 function logFixEnd(ctx: NightContext, bug: string, run: string, r: FixerResult): void {
-  const data = { run, exitCode: r.exitCode, seconds: Math.round(r.seconds), outcome: r.outcome, changed: r.changed, usage: r.usage };
+  const data = {
+    run, exitCode: r.exitCode, seconds: Math.round(r.seconds), outcome: r.outcome, changed: r.changed, usage: r.usage,
+    ...(r.error ? { error: r.error } : {}), ...(r.status === "unavailable" ? { waitSeconds: r.waitSeconds } : {}),
+  };
   log(ctx, "fix", r.status, bug, data, r.sessionId ?? undefined);
+}
+
+/** How the last Fixer run of the bug ended, from the log. */
+function lastFixEnd(entries: readonly LogEntry[], bug: string): LogEntry | undefined {
+  return entries.findLast((e) => e.step === LOG.fix && e.bug === bug && ["done", "failed", "timed_out", "cancelled", "unavailable"].includes(e.result));
+}
+
+/**
+ * The Tirion session to resume: the last run lost its provider, the worktree of
+ * this attempt still holds its change, and that session was not resumed before.
+ */
+export function sessionToResume(ctx: NightContext, s: BugState, plan: FixPlan): string | null {
+  const last = lastFixEnd(readLog(ctx.files.log).entries, s.bug);
+  if (last?.result !== "unavailable" || !last.session || last.session === s.resumed) return null;
+  if (s.worktree !== plan.worktree || !s.base || !existsSync(plan.worktree)) return null;
+  const changed = ctx.repo.changedFiles(plan.worktree, s.base).filter((f) => f !== "node_modules");
+  return changed.length ? last.session : null;
+}
+
+/** The worktree for this run: the one with the change when resuming, else a fresh one. Returns the recording inside it. */
+function worktreeFor(ctx: NightContext, s: BugState, plan: FixPlan, resume: string | null): string {
+  if (!resume) return prepareWorktree(ctx, s, plan);
+  plan.base = s.base!;
+  return join(plan.worktree, ".playtest", `${s.bug}.json`);
 }
 
 export async function fixStep(ctx: NightContext, bug: string): Promise<StepOut> {
@@ -184,13 +237,17 @@ export async function fixStep(ctx: NightContext, bug: string): Promise<StepOut> 
   if (isOut(tip)) return tip;
   const plan = planFix(ctx, s);
   if ("next" in plan) return plan;
-  const rec = prepareWorktree(ctx, s, plan);
+  const resume = sessionToResume(ctx, s, plan);
+  const rec = worktreeFor(ctx, s, plan, resume);
   const promptFile = writePrompt(ctx, s, plan, rec);
-  s = updateState(ctx.files, bug, { worktree: plan.worktree, base: plan.base });
-  log(ctx, LOG.fix, "start", bug, { run: plan.run, attempt: plan.attempt, rule: s.payload.finding.rule, worktree: plan.worktree });
-  const r = await runFixer({ bug, worktree: plan.worktree, promptFile, settings: ctx.settings.fixer, signal: ctx.stop });
+  s = updateState(ctx.files, bug, { worktree: plan.worktree, base: plan.base, ...(resume ? { resumed: resume } : {}) });
+  log(ctx, LOG.fix, "start", bug, { run: plan.run, attempt: plan.attempt, rule: s.payload.finding.rule, worktree: plan.worktree, ...(resume ? { resume } : {}) });
+  const r = await runFixer({ bug, worktree: plan.worktree, promptFile, settings: ctx.settings.fixer, signal: ctx.stop, ...(resume ? { resume } : {}) });
   logFixEnd(ctx, bug, plan.run, r);
-  if (r.status === "unavailable") block(ctx, bug, "unavailable");
+  if (r.status === "unavailable") {
+    updateState(ctx.files, bug, { waitSeconds: r.waitSeconds });
+    block(ctx, bug, "unavailable");
+  }
   if (r.status === "cancelled") block(ctx, bug, "stopped");
   updateState(ctx.files, bug, { changed: r.changed, ...(r.sessionId ? { session: r.sessionId } : {}) });
   return { bug, next: "go" };

@@ -20,6 +20,8 @@ export interface RefereeAnswer {
   verdict: Verdict;
   /** One reason, at most 200 characters. */
   reason: string;
+  /** When the agent call failed: its message, for the log. */
+  error?: string;
 }
 
 /** Decides whether a finding is a bug: the Omega agent is in src/referee; the simple one stays for the kill test. */

@@ -1,0 +1,25 @@
+# The night run as a systemd user service. Written by Claude, not by Tirion.
+# Install: npm run check, then
+#   cp ops/all-night-playtest.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   systemctl --user enable --now all-night-playtest
+# A crash or a reboot starts the same command again, and the night goes on where it was.
+# systemd-inhibit blocks sleep only while the night runs; no setting is changed.
+[Unit]
+Description=All-Night Playtest: one night
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/Projects/all-night-playtest
+Environment=LANG=C.UTF-8
+Environment=PATH=%h/.local/bin:%h/.local/state/omarchy/agent-accounts/bin:%h/.local/share/mise/installs/node/26.13.1/bin:/usr/bin
+ExecStart=/usr/bin/systemd-inhibit --what=sleep:idle --mode=block --who=all-night-playtest --why="Night run" %h/.local/share/mise/installs/node/26.13.1/bin/node src/cli/night.ts --hours 7
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=90
+Nice=10
+MemoryMax=16G
+CPUAffinity=16-27
+
+[Install]
+WantedBy=default.target

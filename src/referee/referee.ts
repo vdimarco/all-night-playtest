@@ -83,7 +83,8 @@ export function agentReferee(provider: ModelProvider): Referee {
         const second = await ask(provider, `${prompt}\n\n${RETRY}`);
         return second.answer ?? { verdict: "needs V", reason: "the Referee's answer did not match the schema twice" };
       } catch (e) {
-        return { verdict: "needs V", reason: oneLine(`the Referee could not answer: ${e instanceof Error ? e.message : String(e)}`) };
+        const error = oneLine(e instanceof Error ? e.message : String(e));
+        return { verdict: "needs V", reason: oneLine(`the Referee could not answer: ${error}`), error };
       }
     },
   };

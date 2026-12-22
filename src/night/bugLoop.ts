@@ -4,6 +4,8 @@ import type { AgentWorkflowRunOutput } from "@future-agi/omega-core";
 import { tallyBugs } from "../bugs/examples.ts";
 import { type BugPayload, type BugQueue, type TakenBug } from "../bugs/queue.ts";
 import { appendLog, readLog } from "../log/runLog.ts";
+import { ERRORS_PER_BUG, errorMessage, errorsOf, isFatal } from "./errors.ts";
+import { HeldLease, RENEW_MS } from "./lease.ts";
 import { mustState, readState, saveState, updateState } from "./bugState.ts";
 import type { NightContext } from "./bugSteps.ts";
 import { type OpenJob, pickJob } from "./order.ts";
@@ -11,10 +13,11 @@ import { killStrays } from "./strays.ts";
 import { fixerRunsByRule, fixerRunsTonight } from "./tally.ts";
 import type { BugWorkflows } from "./workflow.ts";
 
-type Turn = "worked" | "idle" | "capped" | "unavailable";
+type Turn = "worked" | "idle" | "capped" | { unavailableMs: number };
 
-/** Lease renewal while a bug is worked on; the lease lasts five minutes. */
-const RENEW_MS = 60_000;
+/** Why the bug loop ended: the night's time is over, a stop (SIGTERM), or nothing is left to do. */
+export type LoopEnd = "time-over" | "signal" | "nothing-left";
+
 /** A job whose run failed waits this long before it is taken again, so an error does not spin. */
 const ERROR_RETRY_MS = 60_000;
 
@@ -30,14 +33,35 @@ export class BugLoop {
     this.flows = flows;
   }
 
-  /** Work on bugs one at a time until the night ends or a stop. At the cap the Fixer stops; the Players go on. */
-  async run(until: number, stop: AbortSignal): Promise<void> {
+  /**
+   * Work on bugs one at a time until the night ends, a stop, or nothing is left
+   * (`playersDone` and no job open). At the cap the Fixer stops; the Players go on.
+   * An error in one turn is logged and the loop goes on.
+   */
+  async run(until: number, stop: AbortSignal, playersDone: () => boolean = () => false): Promise<LoopEnd> {
     while (!stop.aborted && Date.now() < until) {
-      const turn = await this.turn(stop);
+      const turn = await this.safeTurn(stop);
+      if (turn === "idle" && playersDone() && this.nothingOpen()) return "nothing-left";
       const s = this.ctx.settings;
       if (turn === "idle" || turn === "capped") await nap(s.bugPollSeconds * 1000, stop);
-      if (turn === "unavailable") await nap(s.fixer.retryWaitSeconds * 1000, stop);
+      else if (typeof turn === "object") await nap(turn.unavailableMs, stop);
     }
+    return stop.aborted ? "signal" : "time-over";
+  }
+
+  private async safeTurn(stop: AbortSignal): Promise<Turn> {
+    try {
+      return await this.turn(stop);
+    } catch (err) {
+      if (isFatal(err)) throw err;
+      this.log("bug-loop", "error", undefined, { error: errorMessage(err) });
+      return "idle";
+    }
+  }
+
+  /** No job queued (even one waiting out a retry) or held. */
+  private nothingOpen(): boolean {
+    return !this.queue.jobs().some((j) => j.state === "queued" || j.state === "leased");
   }
 
   private log(step: string, result: string, bug?: string, data?: Record<string, unknown>): void {
@@ -91,61 +115,73 @@ export class BugLoop {
     this.startState(t);
     const resumeAt = await this.flows.nextStep(t.bug);
     this.log("bug", resumeAt ? "resume" : "begin", t.bug, resumeAt ? { at: resumeAt } : { key: t.item.idempotencyKey });
-    const renew = setInterval(() => this.tryRenew(t.leaseId), RENEW_MS);
-    renew.unref();
+    const lease = new HeldLease(this.queue, t, (result, data) => this.log("lease", result, t.bug, data));
+    lease.start(this.renewMs);
     try {
       const out = await this.flows.run(t.bug, stop);
-      return this.settle(t, out);
+      return this.settle(t, lease, out);
     } catch (err) {
-      this.queue.fail(t.leaseId, err instanceof Error ? err.message : String(err), true, ERROR_RETRY_MS);
-      this.log("bug", "error", t.bug, { error: err instanceof Error ? err.message : String(err) });
+      if (isFatal(err)) throw err;
+      this.failBug(t, lease, errorMessage(err), null);
       return "worked";
     } finally {
-      clearInterval(renew);
+      lease.stop();
     }
   }
 
-  private tryRenew(leaseId: string): void {
-    try {
-      this.queue.renew(leaseId);
-    } catch {
-      // the lease is gone; the run's end will say so
-    }
+  /** Lease renewal interval, and the wait before a bug that failed is taken again; tests make them short. */
+  renewMs = RENEW_MS;
+  errorRetryMs = ERROR_RETRY_MS;
+
+  /**
+   * Log the error with its message; put the job back to try later, or after
+   * ERRORS_PER_BUG errors put the bug aside for the night. The night goes on either way.
+   */
+  private failBug(t: TakenBug, lease: HeldLease, error: string, step: string | null): void {
+    this.log("bug", "error", t.bug, { step, error });
+    const aside = errorsOf(readLog(this.ctx.files.log).entries, t.bug) >= ERRORS_PER_BUG;
+    lease.settle((id) => this.queue.fail(id, error, !aside, aside ? 0 : this.errorRetryMs));
+    if (!aside) return;
+    if (readState(this.ctx.files, t.bug)) updateState(this.ctx.files, t.bug, { outcome: "set-aside" });
+    this.log("bug", "set-aside", t.bug, { errors: ERRORS_PER_BUG, error });
   }
 
   /** Close, put back or fail the job, from how the run ended and what the bug state says. */
-  private settle(t: TakenBug, out: AgentWorkflowRunOutput): Turn {
-    if (out.status === "succeeded") return this.finish(t);
+  private settle(t: TakenBug, lease: HeldLease, out: AgentWorkflowRunOutput): Turn {
+    if (out.status === "succeeded") return this.finish(t, lease);
     if (out.status === "waiting") {
-      this.queue.defer(t.leaseId, "stopped");
+      lease.settle((id) => this.queue.defer(id, "stopped"));
       this.log("bug", "paused", t.bug);
       return "worked";
     }
     const s = mustState(this.ctx.files, t.bug);
     updateState(this.ctx.files, t.bug, { blocked: null });
-    if (s.blocked === "unavailable") {
-      const waitMs = this.ctx.settings.fixer.retryWaitSeconds * 1000;
-      this.queue.defer(t.leaseId, "the model provider was not there (exit 75)", waitMs);
-      this.log("bug", "requeued", t.bug, { why: "fixer exit 75", waitSeconds: waitMs / 1000 });
-      return "unavailable";
-    }
+    if (s.blocked === "unavailable") return this.requeueUnavailable(t, lease, s.waitSeconds ?? this.ctx.settings.fixer.retryWaitSeconds);
     if (s.blocked === "cap" || s.blocked === "stopped") {
-      this.queue.defer(t.leaseId, s.blocked === "cap" ? "Fixer cap reached" : "stopped");
+      lease.settle((id) => this.queue.defer(id, s.blocked === "cap" ? "Fixer cap reached" : "stopped"));
       this.log("bug", "paused", t.bug, { why: s.blocked });
       return s.blocked === "cap" ? "capped" : "worked";
     }
     const failed = out.steps.find((st) => st.status === "failed");
-    this.queue.fail(t.leaseId, failed?.error ?? "workflow failed", true, ERROR_RETRY_MS);
-    this.log("bug", "error", t.bug, { step: failed?.nodeId ?? null, error: failed?.error ?? null });
+    this.failBug(t, lease, failed?.error ?? "workflow failed", failed?.nodeId ?? null);
     return "worked";
   }
 
-  private finish(t: TakenBug): Turn {
+  /** The provider was not there: back in the queue without using an attempt, after a wait. */
+  private requeueUnavailable(t: TakenBug, lease: HeldLease, waitSeconds: number): Turn {
+    const waitMs = waitSeconds * 1000;
+    lease.settle((id) => this.queue.defer(id, "the model provider was not there", waitMs));
+    this.log("bug", "requeued", t.bug, { why: "provider unavailable", waitSeconds });
+    return { unavailableMs: waitMs };
+  }
+
+  /** Complete the job. A bug whose commit exists is completed even after its lease ran out. */
+  private finish(t: TakenBug, lease: HeldLease): Turn {
     const s = mustState(this.ctx.files, t.bug);
     const outcome = s.outcome ?? "rejected";
-    this.queue.complete(t.leaseId, { outcome, ...(s.commit ? { commit: s.commit } : {}) });
+    const done = lease.settle((id) => this.queue.complete(id, { outcome, ...(s.commit ? { commit: s.commit } : {}) }));
     const removed = this.removeWorktrees(t.bug);
-    this.log("bug", outcome, t.bug, { ...(s.commit ? { commit: s.commit } : {}), worktreesRemoved: removed });
+    this.log("bug", outcome, t.bug, { ...(s.commit ? { commit: s.commit } : {}), worktreesRemoved: removed, ...(done ? {} : { queue: "held by another process" }) });
     return "worked";
   }
 

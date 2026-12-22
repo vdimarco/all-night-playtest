@@ -146,6 +146,34 @@ export class BugQueue {
     return { bug: this.numberOf(got.item.idempotencyKey), leaseId: got.leaseId, item: got.item, payload: got.item.payload as unknown as BugPayload };
   }
 
+  /**
+   * Take the bug's job back after its lease was lost, if the bug is still ours:
+   * nobody else alive holds it. "done" when the job is already completed. A job
+   * that is no longer live (retries used up while we held it) is queued again
+   * under its key, so the bug keeps its number and can still be completed.
+   */
+  retake(key: string): TakenBug | "done" | undefined {
+    this.queue.expireLeases();
+    const live = this.queue.getLiveByIdempotencyKey(key);
+    if (live?.state === "done") return "done";
+    if (live?.state === "leased" && live.leaseId) {
+      const h = asHolder(live.leaseFence);
+      if (h && h.pid !== process.pid && !holderIsGone(h)) return undefined;
+      this.queue.defer(live.leaseId, "taken back by its holder");
+    }
+    if (!live) {
+      const last = this.jobs().filter((j) => j.idempotencyKey === key).at(-1);
+      if (!last) return undefined;
+      this.queue.enqueue({ idempotencyKey: key, kind: BUG_KIND, payload: last.payload, maxAttempts: MAX_ATTEMPTS });
+    }
+    return this.take(key);
+  }
+
+  /** The live job's state for a key: queued, leased or done; undefined when none is live. */
+  stateOf(key: string): string | undefined {
+    return this.queue.getLiveByIdempotencyKey(key)?.state;
+  }
+
   renew(leaseId: string): void {
     this.queue.renewLease(leaseId);
   }

@@ -3,8 +3,19 @@ import { thingsOf } from "../bugs/situation.ts";
 import { type InputRun, type Recording, truncate, withInputs } from "../record/recording.ts";
 import type { Finding } from "../rules/types.ts";
 
+export interface ReplayHint {
+  /** Play from the night's start, every rule watching from the first step: the final check. */
+  full?: boolean;
+}
+
 /** Plays a recording and gives its findings: the real game, or a small fake one in tests. */
-export type ReplayFn = (rec: Recording) => readonly Finding[];
+export type ReplayFn = (rec: Recording, hint?: ReplayHint) => readonly Finding[];
+
+/** A replay function that is told which recording became the best one (to keep its saved states). */
+export interface Replayer {
+  play: ReplayFn;
+  keep?(rec: Recording): void;
+}
 
 export interface ShrinkLimits {
   /** Most replays to spend, the final two checks included. */
@@ -42,12 +53,12 @@ class Tester {
   replays = 0;
   best: { rec: Recording; finding: Finding };
   private readonly t0 = performance.now();
-  private readonly play: ReplayFn;
+  private readonly replayer: Replayer;
   private readonly want: Finding;
   private readonly limits: Required<ShrinkLimits>;
 
-  constructor(play: ReplayFn, rec: Recording, want: Finding, limits: Required<ShrinkLimits>) {
-    this.play = play;
+  constructor(replayer: Replayer, rec: Recording, want: Finding, limits: Required<ShrinkLimits>) {
+    this.replayer = replayer;
     this.want = want;
     this.limits = limits;
     this.best = { rec, finding: want };
@@ -63,9 +74,9 @@ class Tester {
   }
 
   /** The matching finding, or null. */
-  find(rec: Recording): Finding | null {
+  find(rec: Recording, hint?: ReplayHint): Finding | null {
     this.replays++;
-    return this.play(rec).find((f) => sameBug(this.want, f, this.limits.sameMetres)) ?? null;
+    return this.replayer.play(rec, hint).find((f) => sameBug(this.want, f, this.limits.sameMetres)) ?? null;
   }
 
   /** Keep `rec` when it is shorter or simpler and still gives the bug. */
@@ -74,6 +85,7 @@ class Tester {
     const f = this.find(rec);
     if (!f) return false;
     this.best = { rec, finding: f };
+    this.replayer.keep?.(rec);
     return true;
   }
 }
@@ -126,6 +138,59 @@ function chunkPass(t: Tester, size: number): boolean {
   return changed;
 }
 
+/** The runs that cover steps [from, to), split where a run crosses an edge. */
+export function stepsBetween(runs: readonly InputRun[], from: number, to: number): InputRun[] {
+  const out: InputRun[] = [];
+  let at = 0;
+  for (const r of runs) {
+    const lo = Math.max(at, from);
+    const hi = Math.min(at + r[0], to);
+    if (hi > lo) out.push([hi - lo, r[1], r[2], r[3], r[4], r[5]]);
+    at += r[0];
+  }
+  return out;
+}
+
+/** Smallest stretch the step passes try, steps: a quarter of a second at 60 Hz. The run passes go finer. */
+export const MIN_STRETCH_STEPS = 15;
+
+/** Remove steps [from, to), or failing that, replace them with no input for as long. */
+function tryStretch(t: Tester, from: number, to: number): boolean {
+  const runs = t.best.rec.inputs;
+  const before = stepsBetween(runs, 0, from);
+  const chunk = stepsBetween(runs, from, to);
+  const after = stepsBetween(runs, to, Number.POSITIVE_INFINITY);
+  if (t.try(withInputs(t.best.rec, [...before, ...after]))) return true;
+  return !isNeutral(chunk) && t.try(withInputs(t.best.rec, [...before, NEUTRAL(to - from), ...after]));
+}
+
+/** One pass in stretches of `size` steps, from the start; a kept change is tried again at the same place. */
+function stretchPass(t: Tester, size: number): boolean {
+  let changed = false;
+  let from = 0;
+  while (from < t.best.rec.steps && !t.stoppedBy()) {
+    if (tryStretch(t, from, Math.min(from + size, t.best.rec.steps))) {
+      changed = true;
+      trimTail(t);
+    } else from += size;
+  }
+  return changed;
+}
+
+/**
+ * The largest stretches first, by steps, whatever the runs are: half of the
+ * recording, then quarters, down to MIN_STRETCH_STEPS. A replay costs as many
+ * steps as the recording is long, so what goes early makes every later replay
+ * cheaper, and a long run of one input can be shortened too.
+ */
+function stretchesBySize(t: Tester): void {
+  let size = Math.ceil(t.best.rec.steps / 2);
+  while (size >= MIN_STRETCH_STEPS && !t.stoppedBy()) {
+    if (!stretchPass(t, size)) size = Math.floor(size / 2);
+    else size = Math.min(size, Math.ceil(t.best.rec.steps / 2));
+  }
+}
+
 /** Delta debugging over the run-length entries: halves first, then smaller stretches. */
 function deltaDebug(t: Tester): void {
   let n = 2;
@@ -142,21 +207,26 @@ function deltaDebug(t: Tester): void {
 
 /** The final check: two replays, both giving the same finding. */
 function confirm(t: Tester): Finding {
-  const a = t.find(t.best.rec);
-  const b = t.find(t.best.rec);
+  const a = t.find(t.best.rec, { full: true });
+  const b = t.find(t.best.rec, { full: true });
   if (!a || !b || !isDeepStrictEqual(a, b)) throw new Error("the shrunk recording does not replay to the same finding twice");
   return a;
 }
 
 /**
  * The shortest recording that still gives the same rule, the same kind of
- * thing and the same place. Cuts the end first, then removes or simplifies
- * stretches of input, then cuts the end again.
+ * thing and the same place. Cuts the recording right after the finding first
+ * (one replay), then removes or simplifies stretches of input, the largest
+ * first, then cuts the end again.
+ *
+ * With a CheckpointReplayer, each try starts from a saved game state just before
+ * the first step it changes, so tries late in the recording are cheap.
  */
-export function shrink(rec: Recording, want: Finding, play: ReplayFn, limits: Partial<ShrinkLimits> = {}): ShrinkResult {
+export function shrink(rec: Recording, want: Finding, play: ReplayFn | Replayer, limits: Partial<ShrinkLimits> = {}): ShrinkResult {
   const lim = { ...DEFAULT_SHRINK_LIMITS, ...limits };
-  const t = new Tester(play, rec, want, lim);
+  const t = new Tester(typeof play === "function" ? { play } : play, rec, want, lim);
   cutEnd(t);
+  stretchesBySize(t);
   deltaDebug(t);
   cutEnd(t);
   const stoppedBy = t.stoppedBy() ?? "done";

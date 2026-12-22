@@ -44,8 +44,10 @@ export interface FixerSettings {
   runsPerNight: number;
   minutesPerRun: number;
   attemptsPerBug: number;
-  /** Wait after the provider is unavailable (exit 75). */
+  /** Wait after the provider is unavailable for a usage or rate limit, or exit 75 that does not say why. */
   retryWaitSeconds: number;
+  /** Wait after a dropped provider connection. */
+  connectionRetrySeconds: number;
 }
 
 export interface PlayerSettings {
@@ -103,6 +105,7 @@ function parseFixer(v: unknown): FixerSettings {
     minutesPerRun: int(o, "minutesPerRun", 1, 240),
     attemptsPerBug: int(o, "attemptsPerBug", 1, 10),
     retryWaitSeconds: int(o, "retryWaitSeconds", 0, 86_400),
+    connectionRetrySeconds: o.connectionRetrySeconds === undefined ? 60 : int(o, "connectionRetrySeconds", 0, 86_400),
   };
 }
 

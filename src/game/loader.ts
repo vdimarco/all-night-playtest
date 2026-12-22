@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { threadId } from "node:worker_threads";
 import { build } from "esbuild";
 import { projectPath } from "../safety/paths.ts";
 import { COMMIT_RE, programPath } from "../safety/programs.ts";
@@ -74,7 +75,7 @@ async function bundle(checkout: string, outFile: string): Promise<void> {
   const code = result.outputFiles[0]?.text;
   if (!code) throw new Error(`esbuild gave no output for ${checkout}`);
   // Write then rename, so a reader never sees half a file.
-  const tmp = `${outFile}.${process.pid}.tmp`;
+  const tmp = `${outFile}.${process.pid}-${threadId}.tmp`; // worker threads share the pid
   await writeFile(tmp, code);
   await rename(tmp, outFile);
 }

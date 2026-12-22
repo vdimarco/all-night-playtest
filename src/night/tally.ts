@@ -14,12 +14,15 @@ export interface NightInfo {
   endsAt: string;
 }
 
-/** The night that is still going: the last "night start" with no "end" after it, before its end time. */
+/** A line that ends the night for good: its time was over or nothing was left. A stop by signal leaves it open. */
+export const closesNight = (e: LogEntry): boolean => e.result === "end" || (e.result === "stop" && e.data?.reason !== undefined && e.data.reason !== "signal");
+
+/** The night that is still going: the last "night start" with no closing stop after it, before its end time. */
 export function openNight(entries: readonly LogEntry[], now: Date): NightInfo | null {
   for (let k = entries.length - 1; k >= 0; k--) {
     const e = entries[k]!;
     if (e.step !== LOG.night) continue;
-    if (e.result === "end") return null;
+    if (closesNight(e)) return null;
     if (e.result !== "start") continue;
     const date = e.data?.date;
     const endsAt = e.data?.endsAt;
@@ -31,27 +34,20 @@ export function openNight(entries: readonly LogEntry[], now: Date): NightInfo | 
 
 const tonight = (entries: readonly LogEntry[], night: NightInfo): readonly LogEntry[] => entries.slice(night.startIndex);
 
-function unavailableRuns(entries: readonly LogEntry[]): Set<unknown> {
-  return new Set(entries.filter((e) => e.step === LOG.fix && e.result === "unavailable").map((e) => e.data?.run));
-}
-
 /**
- * Fixer runs started tonight. A run that was killed has a start and no end, so
- * it counts; a run that ended with exit 75 (the provider was not there) does not.
+ * Fixer runs started tonight, every one: a killed run has a start and no end, and
+ * a run that lost its provider used the plan too, so both count toward the cap.
+ * (Neither counts as one of the bug's attempts: see judgedAttempts.)
  */
 export function fixerRunsTonight(entries: readonly LogEntry[], night: NightInfo): number {
-  const these = tonight(entries, night);
-  const skip = unavailableRuns(these);
-  return these.filter((e) => e.step === LOG.fix && e.result === "start" && !skip.has(e.data?.run)).length;
+  return tonight(entries, night).filter((e) => e.step === LOG.fix && e.result === "start").length;
 }
 
-/** Fixer starts tonight that counted, by rule. */
+/** Fixer starts tonight, by rule. */
 export function fixerRunsByRule(entries: readonly LogEntry[], night: NightInfo): Map<string, number> {
-  const these = tonight(entries, night);
-  const skip = unavailableRuns(these);
   const out = new Map<string, number>();
-  for (const e of these) {
-    if (e.step !== LOG.fix || e.result !== "start" || skip.has(e.data?.run)) continue;
+  for (const e of tonight(entries, night)) {
+    if (e.step !== LOG.fix || e.result !== "start") continue;
     const rule = String(e.data?.rule);
     out.set(rule, (out.get(rule) ?? 0) + 1);
   }

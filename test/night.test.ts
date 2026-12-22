@@ -49,7 +49,7 @@ test("Tirion's arguments are the required ones and never --allow-network", () =>
 
 test("only checked fields of the result JSON are kept", () => {
   const r = parseResultJson(JSON.stringify({ session_id: "sess_1", outcome: { status: "completed" }, final_text: "Done.\nCHANGED: clamp the exit\x1b[31m spot", usage: { input_tokens: 5, bad: "x" } }));
-  assert.deepEqual(r, { sessionId: "sess_1", outcome: "completed", changed: "clamp the exit [31m spot", usage: { input_tokens: 5 } });
+  assert.deepEqual(r, { sessionId: "sess_1", outcome: "completed", changed: "clamp the exit [31m spot", usage: { input_tokens: 5 }, error: null });
   assert.equal(parseResultJson("not json").sessionId, null);
   assert.equal(parseResultJson(JSON.stringify({ session_id: "../../etc" })).sessionId, null);
   assert.equal(changedLine(""), "no description");
@@ -65,7 +65,7 @@ function fixerSetup(script: string[]) {
   const envFile = join(dir, "env.jsonl");
   const plan = join(dir, "plan.json");
   writeFileSync(plan, JSON.stringify({ script, countFile: join(dir, "c.txt"), envFile, edit: { file: "a.txt", search: "x", replace: "y" }, test: { file: "test/t.test.ts", content: "t" } }));
-  const settings = { program: "node" as const, args: [FAKE, "--plan", plan], model: "m", runsPerNight: 25, minutesPerRun: 1, attemptsPerBug: 2, retryWaitSeconds: 0 };
+  const settings = { program: "node" as const, args: [FAKE, "--plan", plan], model: "m", runsPerNight: 25, minutesPerRun: 1, attemptsPerBug: 2, retryWaitSeconds: 0, connectionRetrySeconds: 0 };
   return { worktree, promptFile, envFile, settings };
 }
 
@@ -94,7 +94,7 @@ test("exit 75 is reported as the provider being unavailable", async () => {
 
 const entry = (step: string, result: string, over: Partial<LogEntry> = {}): LogEntry => ({ time: "2026-12-22T01:00:00.000Z", pid: 1, step, result, ...over });
 
-test("Fixer runs are counted from the log: a killed run counts, an exit-75 run does not", () => {
+test("Fixer runs are counted from the log: a killed run and an exit-75 run both count toward the cap", () => {
   const log = [
     entry("night", "start", { data: { date: "2026-12-22", endsAt: "2026-12-22T09:00:00.000Z" } }),
     entry("fix", "start", { bug: "B001", data: { run: "B001-r1", rule: "jump" } }), // killed: no end
@@ -106,7 +106,7 @@ test("Fixer runs are counted from the log: a killed run counts, an exit-75 run d
   ];
   const night = openNight(log, new Date("2026-12-22T02:00:00.000Z"));
   assert.ok(night);
-  assert.equal(fixerRunsTonight(log, night), 2);
+  assert.equal(fixerRunsTonight(log, night), 3);
   assert.equal(judgedAttempts(log, "B001"), 1);
   assert.equal(openNight(log, new Date("2026-12-22T10:00:00.000Z")), null, "a night past its end is not continued");
 });

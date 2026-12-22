@@ -5,7 +5,7 @@ import { type LoadedGame, loadGame } from "../game/loader.ts";
 import type { JudgeInput } from "../night/steps/judge.ts";
 import type { Recording } from "../record/recording.ts";
 import type { Finding } from "../rules/types.ts";
-import { replay } from "../run/night.ts";
+import { breaksNear, compute } from "../compute/pool.ts";
 import { DEFAULT_SHRINK_LIMITS } from "../shrink/shrink.ts";
 import { LOOKS_FOR_TEST, addedLines, bugLiterals, type ChangeSet, removedLines, weakened } from "./changes.ts";
 import { lostTests, typecheck, vitest } from "./gameTests.ts";
@@ -32,6 +32,8 @@ export interface JudgeCase {
   work: string;
   cacheDir: string;
   variations: number;
+  /** Threads for the replays. */
+  workers: number;
   probeSeeds: readonly number[];
   sonar: SonarCheck;
   /** The 200 nights on old and new, measured once. */
@@ -98,9 +100,10 @@ export const replayCheck: Check = {
   name: "replay",
   run: async (c) => {
     const want = c.input.finding;
-    const before = replay(c.input.recording, await oldGame(c)).findings.find((f) => sameKind(want, f));
+    const [oldFindings, newFindings] = await Promise.all([c.old, c.input.worktree].map((checkout) => compute({ kind: "findings", checkout, cacheDir: c.cacheDir, recording: c.input.recording })));
+    const before = oldFindings!.find((f) => sameKind(want, f));
     if (!before) return fail(`the saved presses do not break ${want.rule} on the old version`, { oldBreaks: false });
-    const after = replay(c.input.recording, await newGame(c)).findings.filter((f) => f.rule === want.rule);
+    const after = newFindings!.filter((f) => f.rule === want.rule);
     const numbers = { oldBreaks: true, oldTime: before.time, oldSeconds: before.seconds, newFindings: after.length };
     const still = after[0];
     if (still) return fail(`the saved presses still break ${still.rule} at ${still.time.toFixed(2)} s (${still.detail})`, numbers);
@@ -137,17 +140,16 @@ export const realPlayCheck: Check = {
 
 const prefixed = (p: string, n: Numbers): Numbers => Object.fromEntries(Object.entries(n).map(([k, v]) => [`${p}.${k}`, v]));
 
-const breaksHere = (rec: Recording, g: LoadedGame, want: Finding): boolean =>
-  replay(rec, g).findings.some((f) => f.rule === want.rule && Math.hypot(f.position.x - want.position.x, f.position.z - want.position.z) <= DEFAULT_SHRINK_LIMITS.sameMetres);
 
 /** Rule 5: small seeded changes in timing and steering near the bug; none may break the rule there on the new version. */
 export const variationsCheck: Check = {
   name: "variations",
   run: async (c) => {
-    const [old, now] = [await oldGame(c), await newGame(c)];
     const recs = variations(c.input.recording, c.input.finding, c.variations);
-    const oldBreaks = recs.filter((r) => breaksHere(r, old, c.input.finding)).length;
-    const bad = recs.findIndex((r) => breaksHere(r, now, c.input.finding));
+    const near = (checkout: string) => breaksNear(checkout, c.cacheDir, recs, c.input.finding, DEFAULT_SHRINK_LIMITS.sameMetres, Math.max(1, Math.floor(c.workers / 2)));
+    const [old, now] = await Promise.all([near(c.old), near(c.input.worktree)]);
+    const oldBreaks = old.filter(Boolean).length;
+    const bad = now.indexOf(true);
     const numbers = { variations: recs.length, oldBreaks };
     if (bad >= 0) return fail(`variation ${bad} of ${recs.length} still breaks ${c.input.finding.rule} at the bug's place`, { ...numbers, firstBad: bad });
     return pass(`none of ${recs.length} variations breaks the rule there`, numbers);

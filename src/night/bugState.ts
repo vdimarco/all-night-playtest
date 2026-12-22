@@ -7,7 +7,7 @@ import { projectPath } from "../safety/paths.ts";
 import { checkBug } from "../safety/programs.ts";
 import { type RunFiles, writeFileDurable } from "./files.ts";
 
-export type Outcome = "committed" | "rejected" | "already-fixed" | "not-a-bug" | "needs-v" | "out-of-attempts";
+export type Outcome = "committed" | "rejected" | "already-fixed" | "not-a-bug" | "needs-v" | "out-of-attempts" | "set-aside";
 
 /** Why a step stopped the run without an answer; the driver puts the job back. */
 export type Blocked = "unavailable" | "cap" | "stopped";
@@ -26,6 +26,10 @@ export interface BugState {
   changed?: string;
   session?: string;
   blocked?: Blocked | null;
+  /** How long to wait before the next try after the provider was not there, s. */
+  waitSeconds?: number;
+  /** The Tirion session a run resumed, so a session is resumed only once. */
+  resumed?: string;
   outcome?: Outcome;
   commit?: string;
 }

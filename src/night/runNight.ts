@@ -8,7 +8,9 @@ import { appendLog, readLog, startHeartbeat } from "../log/runLog.ts";
 import { BugLoop, removeWorktrees } from "./bugLoop.ts";
 import type { NightContext } from "./bugSteps.ts";
 import { type RunFiles, runFiles } from "./files.ts";
+import { errorMessage } from "./errors.ts";
 import { GameRepo } from "./gameRepo.ts";
+import { projectPath } from "../safety/paths.ts";
 import { takeLock } from "./lock.ts";
 import { Players, playedSoFar } from "./players.ts";
 import { type NightSettings, loadSettings } from "./settings.ts";
@@ -25,6 +27,31 @@ export interface NightOptions {
   workers?: number;
   /** Fires to stop cleanly (SIGTERM). */
   stop: AbortSignal;
+  /** Heartbeat interval; a minute unless a test asks for less. */
+  heartbeatMs?: number;
+}
+
+/** Why an orderly night ended. Only "signal" leaves the night open, so the same command continues it. */
+export type StopReason = "time-over" | "signal" | "nothing-left";
+
+/**
+ * Write "night crashed" with the message to the run log of the settings file's run folder
+ * (or night/ when the settings cannot be read), so a crash is never only on a hidden stderr.
+ */
+export function logCrash(settingsFile: string, err: unknown): string | null {
+  let dir = "night";
+  try {
+    dir = loadSettings(settingsFile).runDir;
+  } catch {
+    // bad settings: the default run folder
+  }
+  try {
+    const log = runFiles(projectPath(dir, "run folder")).log;
+    appendLog(log, { step: LOG.night, result: "crashed", data: { error: errorMessage(err) } });
+    return log;
+  } catch {
+    return null; // the disk may be full: stderr is all that is left
+  }
 }
 
 /** The open night, or a new one starting now. Restarted with the same command, the same night goes on. */
@@ -73,14 +100,16 @@ function prepare(settings: NightSettings, files: RunFiles): void {
  * One night: Players in worker threads fill the queue; bugs are worked on one at
  * a time through the Omega workflow. Ends at the night's end time or on stop.
  */
-export async function runNight(o: NightOptions): Promise<void> {
+export async function runNight(o: NightOptions): Promise<StopReason> {
   const settings = loadSettings(o.settingsFile);
   if (o.workers !== undefined) settings.players.workers = o.workers;
   const files = runFiles(settings.runDir);
   prepare(settings, files);
   const lock = takeLock(files.lock);
   const queue = new BugQueue({ filePath: files.queue, logPath: files.log });
-  let stopBeat = () => {};
+  let players: Players | null = null;
+  // The heartbeat runs from here to the end, whatever else runs: long work is in worker threads.
+  const stopBeat = startHeartbeat(files.log, () => ({ nights: players?.played ?? 0 }), o.heartbeatMs);
   try {
     if (lock.tookOverFrom !== null) appendLog(files.log, { step: "lock", result: "taken-over", data: { deadPid: lock.tookOverFrom } });
     const night = nightOf(files, o.hours);
@@ -91,11 +120,13 @@ export async function runNight(o: NightOptions): Promise<void> {
     const ctx: NightContext = { settings, files, repo, branch, night, ...crewOf(settings, files), film: simpleFilmCrew, stop: o.stop };
     const flows = new BugWorkflows(ctx, files.runs);
     await cleanWorktrees(ctx, flows);
-    const players = new Players({ settings: settings.players, files, gameDir: repo.dir, queue, start: playedSoFar(readLog(files.log).entries) });
-    stopBeat = startHeartbeat(files.log, () => ({ nights: players.played }));
+    const p = new Players({ settings: settings.players, files, gameDir: repo.dir, queue, start: playedSoFar(readLog(files.log).entries) });
+    players = p;
     const until = Date.parse(night.endsAt);
-    await Promise.all([players.run(until, o.stop), new BugLoop(ctx, queue, flows).run(until, o.stop)]);
-    appendLog(files.log, { step: LOG.night, result: Date.now() >= until ? "end" : "stop", data: { nights: players.played } });
+    const [, loopEnd] = await Promise.all([p.run(until, o.stop), new BugLoop(ctx, queue, flows).run(until, o.stop, () => p.done)]);
+    const reason: StopReason = o.stop.aborted ? "signal" : Date.now() >= until ? "time-over" : loopEnd;
+    appendLog(files.log, { step: LOG.night, result: "stop", data: { reason, nights: p.played } });
+    return reason;
   } finally {
     stopBeat();
     queue.close();

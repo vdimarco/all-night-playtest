@@ -41,6 +41,15 @@ function newGame(g: LoadedGame, seed: number, night: number): GameLike {
   return new g.module.Game(g.module.generateCity(seed), campaign);
 }
 
+/** Where a run starts when it does not start at the night's beginning, and where it saves states. */
+export interface SimFrom {
+  /** Steps already played in `game`. */
+  firstStep?: number;
+  /** Call `onState` with the game before each step that is a multiple of `every`. */
+  every?: number;
+  onState?: (step: number, game: GameLike) => void;
+}
+
 /** The steps of one run: input, step, empty events, frame, rules, hash. */
 function simulate(
   g: LoadedGame,
@@ -49,14 +58,16 @@ function simulate(
   trying: boolean,
   next: (game: GameLike) => PlayerInput | null,
   observe?: (frame: Frame) => void,
+  from: SimFrom = {},
 ): RunResult {
   const frames = new FrameBuilder(g.module);
   const rules = new RuleBook(allRules(trying));
   const hashes: StateHash[] = [];
   const maxSteps = Math.ceil(LIMITS.nightLimitSeconds / dt);
-  let frame = frames.build(game, 0, dt);
-  let step = 0;
+  let step = from.firstStep ?? 0;
+  let frame = frames.build(game, step, dt);
   while (!game.over && step < maxSteps) {
+    if (from.every && from.onState && step % from.every === 0) from.onState(step, game);
     const input = next(game);
     if (!input) break;
     game.step(dt, input);
@@ -107,13 +118,30 @@ export function playNight(g: LoadedGame, opts: PlayOptions): PlayResult {
  * `observe` sees each frame after the rules did; it must not change it.
  */
 export function replay(rec: Recording, g: LoadedGame, observe?: (frame: Frame) => void): RunResult {
+  return replayFrom(rec, g, null, {}, observe);
+}
+
+/** The night's game with the recording's job taken, before its first step. */
+export function startGame(rec: Recording, g: LoadedGame): GameLike {
   const game = newGame(g, rec.seed, rec.night);
   const job = game.jobs[rec.jobIndex];
   if (!job) throw new Error(`night ${rec.night} on seed ${rec.seed} has no job ${rec.jobIndex}`);
   game.selectJob(job.id);
+  return game;
+}
+
+/**
+ * Play the recording from a game that has already played `from.firstStep` of its
+ * steps (null: from the night's start). The rules start fresh there, so a
+ * finding that began before that step is not seen whole: callers that need
+ * every finding exactly play from the start.
+ */
+export function replayFrom(rec: Recording, g: LoadedGame, game: GameLike | null, from: SimFrom, observe?: (frame: Frame) => void): RunResult {
+  const play = game ?? startGame(rec, g);
   const inputs = expandInputs(rec.inputs);
-  return simulate(g, game, rec.dt, isTrying(rec.style.settings), () => {
+  for (let k = 0; k < (from.firstStep ?? 0); k++) inputs.next();
+  return simulate(g, play, rec.dt, isTrying(rec.style.settings), () => {
     const n = inputs.next();
     return n.done ? null : n.value;
-  }, observe);
+  }, observe, from);
 }
