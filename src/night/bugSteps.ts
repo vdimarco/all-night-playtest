@@ -1,0 +1,250 @@
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { loadGame } from "../game/loader.ts";
+import { appendLog, readLog } from "../log/runLog.ts";
+import type { Recording } from "../record/recording.ts";
+import type { Finding } from "../rules/types.ts";
+import { replay } from "../run/night.ts";
+import { DEFAULT_SHRINK_LIMITS, sameBug, shrink } from "../shrink/shrink.ts";
+import { type BugState, type Blocked, type Outcome, bugDir, mustState, readRecording, updateState } from "./bugState.ts";
+import type { RunFiles } from "./files.ts";
+import { type FixerResult, runFixer } from "./fixer.ts";
+import { type GameRepo, bugLine } from "./gameRepo.ts";
+import { fixerPrompt } from "./prompt.ts";
+import type { NightSettings } from "./settings.ts";
+import { FIX_FOLDERS, type Judge } from "./steps/judge.ts";
+import type { FilmCrew } from "./steps/film.ts";
+import type { Referee } from "./steps/referee.ts";
+import { killStrays } from "./strays.ts";
+import { LOG, type NightInfo, fixerRunsTonight, fixerStartsFor, judgedAttempts, lastRejection } from "./tally.ts";
+
+/** Everything a step needs about tonight. */
+export interface NightContext {
+  settings: NightSettings;
+  files: RunFiles;
+  repo: GameRepo;
+  /** playtest/<date> */
+  branch: string;
+  night: NightInfo;
+  referee: Referee;
+  judge: Judge;
+  film: FilmCrew;
+  /** Fires on SIGTERM: a running Fixer is stopped. */
+  stop: AbortSignal;
+}
+
+/** What each step hands the next: the bug, and whether to go on. */
+export interface StepOut {
+  bug: string;
+  next: "go" | "stop" | "again";
+  [k: string]: string;
+}
+
+/** A step stopped without an answer; the bug state says why. */
+export class StepBlockedError extends Error {
+  readonly code = "step_blocked";
+}
+
+function block(ctx: NightContext, bug: string, why: Blocked): never {
+  updateState(ctx.files, bug, { blocked: why });
+  throw new StepBlockedError(`${bug}: ${why}`);
+}
+
+const log = (ctx: NightContext, step: string, result: string, bug: string, data?: Record<string, unknown>, session?: string) =>
+  appendLog(ctx.files.log, { step, result, bug, ...(data ? { data } : {}), ...(session ? { session } : {}) });
+
+function close(ctx: NightContext, s: BugState, outcome: Outcome): StepOut {
+  updateState(ctx.files, s.bug, { outcome });
+  return { bug: s.bug, next: "stop", outcome: String(outcome) };
+}
+
+/** The finding the recording gives on a checkout, if it is the same bug. */
+async function breaksOn(checkout: string, rec: Recording, want: Finding): Promise<Finding | null> {
+  const game = await loadGame(checkout);
+  return replay(rec, game).findings.find((f) => sameBug(want, f, DEFAULT_SHRINK_LIMITS.sameMetres)) ?? null;
+}
+
+const bugIn = (message: string): string | null => /^Bug: (B\d{3,6})$/m.exec(message)?.[1] ?? null;
+
+/** The first commit tonight after which the recording no longer breaks the rule. */
+async function fixedBy(ctx: NightContext, rec: Recording, want: Finding): Promise<{ by: string | null; commit: string | null }> {
+  for (const sha of ctx.repo.commitsSince(ctx.settings.game.baseCommit, ctx.branch)) {
+    const wt = join(ctx.files.worktrees, `check-${sha.slice(0, 12)}`);
+    ctx.repo.addDetached(wt, sha);
+    try {
+      if (!(await breaksOn(wt, rec, want))) return { by: bugIn(ctx.repo.message(sha)), commit: sha };
+    } finally {
+      ctx.repo.removeWorktree(wt);
+    }
+  }
+  return { by: null, commit: null };
+}
+
+/**
+ * Replay on the tip of playtest/<date>. When the rule no longer breaks there, log
+ * "already fixed" with the bug whose commit did it and close the bug. Else the tip's finding.
+ */
+async function onTip(ctx: NightContext, s: BugState, rec: Recording, want: Finding, before: string): Promise<Finding | StepOut> {
+  const now = await breaksOn(ctx.repo.dir, rec, want);
+  if (now) return now;
+  const by = await fixedBy(ctx, rec, want);
+  log(ctx, "already-fixed", "closed", s.bug, { before, by: by.by, commit: by.commit });
+  return close(ctx, s, "already-fixed");
+}
+
+const isOut = (v: Finding | StepOut): v is StepOut => "next" in v;
+
+export async function shrinkStep(ctx: NightContext, bug: string): Promise<StepOut> {
+  const s = mustState(ctx.files, bug);
+  log(ctx, "shrink", "start", bug);
+  const rec = readRecording(s.payload.recording);
+  const tip = await onTip(ctx, s, rec, s.payload.finding, "shrink");
+  if (isOut(tip)) return tip;
+  const game = await loadGame(ctx.repo.dir);
+  const r = shrink(rec, tip, (x) => replay(x, game).findings, ctx.settings.shrink);
+  const file = join(bugDir(ctx.files, bug), "shrunk.json");
+  writeFileSync(file, `${JSON.stringify(r.recording)}\n`);
+  updateState(ctx.files, bug, { shrunk: file, finding: r.finding });
+  log(ctx, "shrink", "done", bug, { stepsBefore: r.stepsBefore, stepsAfter: r.stepsAfter, replays: r.replays, seconds: Math.round(r.seconds * 10) / 10, stoppedBy: r.stoppedBy });
+  return { bug, next: "go" };
+}
+
+export async function refereeStep(ctx: NightContext, bug: string): Promise<StepOut> {
+  const s = mustState(ctx.files, bug);
+  const p = s.payload;
+  const a = await ctx.referee.decide({ bug, finding: s.finding ?? p.finding, situation: p.situation, seed: p.seed, night: p.night, style: p.style });
+  log(ctx, "referee", a.verdict, bug, { reason: a.reason });
+  if (a.verdict === "bug") return { bug, next: "go" };
+  return close(ctx, s, a.verdict === "intended" ? "not-a-bug" : "needs-v");
+}
+
+interface FixPlan {
+  attempt: number;
+  run: string;
+  worktree: string;
+  base: string;
+}
+
+/** A fresh worktree for this attempt: strays of a killed run stopped, the half-made one removed. */
+function prepareWorktree(ctx: NightContext, s: BugState, plan: FixPlan): string {
+  // The bug's earlier attempt holds its branch; remove it (and any Fixer still in it) first.
+  const mine = ctx.repo.worktreesUnder(ctx.files.worktrees).filter((p) => basename(p).startsWith(`${s.bug}-`));
+  for (const p of mine) {
+    const killed = killStrays(p);
+    if (killed.length) log(ctx, "fix", "strays-killed", s.bug, { pids: killed });
+    ctx.repo.removeWorktree(p);
+  }
+  ctx.repo.addWorktree(plan.worktree, `${ctx.branch}-${s.bug}`, plan.base);
+  const dir = join(plan.worktree, ".playtest");
+  mkdirSync(dir, { recursive: true });
+  const rec = join(dir, `${s.bug}.json`);
+  copyFileSync(s.shrunk!, rec);
+  return rec;
+}
+
+function writePrompt(ctx: NightContext, s: BugState, plan: FixPlan, rec: string): string {
+  const p = s.payload;
+  const file = join(bugDir(ctx.files, s.bug), `prompt-${plan.run}.md`);
+  const rejection = plan.attempt > 1 ? lastRejection(readLog(ctx.files.log).entries, s.bug) : null;
+  const text = fixerPrompt({
+    bug: s.bug, finding: s.finding!, situation: p.situation, seed: p.seed, night: p.night, style: p.style,
+    steps: readRecording(s.shrunk!).steps, worktree: plan.worktree, recording: rec,
+    attempt: plan.attempt, attempts: ctx.settings.fixer.attemptsPerBug, rejection,
+  });
+  writeFileSync(file, text);
+  return file;
+}
+
+/** Stop before the Fixer when the bug is out of attempts or the night is at its cap. */
+function planFix(ctx: NightContext, s: BugState): FixPlan | StepOut {
+  const entries = readLog(ctx.files.log).entries;
+  const judged = judgedAttempts(entries, s.bug);
+  if (judged >= ctx.settings.fixer.attemptsPerBug) return close(ctx, s, "out-of-attempts");
+  if (fixerRunsTonight(entries, ctx.night) >= ctx.settings.fixer.runsPerNight) {
+    log(ctx, "fix", "cap", s.bug, { runsPerNight: ctx.settings.fixer.runsPerNight });
+    block(ctx, s.bug, "cap");
+  }
+  const attempt = judged + 1;
+  return { attempt, run: `${s.bug}-r${fixerStartsFor(entries, s.bug) + 1}`, worktree: join(ctx.files.worktrees, `${s.bug}-a${attempt}`), base: ctx.repo.sha(ctx.branch) };
+}
+
+function logFixEnd(ctx: NightContext, bug: string, run: string, r: FixerResult): void {
+  const data = { run, exitCode: r.exitCode, seconds: Math.round(r.seconds), outcome: r.outcome, changed: r.changed, usage: r.usage };
+  log(ctx, "fix", r.status, bug, data, r.sessionId ?? undefined);
+}
+
+export async function fixStep(ctx: NightContext, bug: string): Promise<StepOut> {
+  let s = updateState(ctx.files, bug, { blocked: null });
+  const tip = await onTip(ctx, s, readRecording(s.shrunk!), s.finding!, "fix");
+  if (isOut(tip)) return tip;
+  const plan = planFix(ctx, s);
+  if ("next" in plan) return plan;
+  const rec = prepareWorktree(ctx, s, plan);
+  const promptFile = writePrompt(ctx, s, plan, rec);
+  s = updateState(ctx.files, bug, { worktree: plan.worktree, base: plan.base });
+  log(ctx, LOG.fix, "start", bug, { run: plan.run, attempt: plan.attempt, rule: s.payload.finding.rule, worktree: plan.worktree });
+  const r = await runFixer({ bug, worktree: plan.worktree, promptFile, settings: ctx.settings.fixer, signal: ctx.stop });
+  logFixEnd(ctx, bug, plan.run, r);
+  if (r.status === "unavailable") block(ctx, bug, "unavailable");
+  if (r.status === "cancelled") block(ctx, bug, "stopped");
+  updateState(ctx.files, bug, { changed: r.changed, ...(r.sessionId ? { session: r.sessionId } : {}) });
+  return { bug, next: "go" };
+}
+
+export async function judgeStep(ctx: NightContext, bug: string): Promise<StepOut> {
+  const s = mustState(ctx.files, bug);
+  const v = await ctx.judge.judge({ bug, repo: ctx.repo, base: s.base!, worktree: s.worktree!, recording: readRecording(s.shrunk!), finding: s.finding! });
+  log(ctx, LOG.judge, v.accepted ? "accepted" : "rejected", bug, { reason: v.reason, checks: v.checks });
+  if (v.accepted) return { bug, next: "go" };
+  const used = judgedAttempts(readLog(ctx.files.log).entries, bug);
+  if (used >= ctx.settings.fixer.attemptsPerBug) updateState(ctx.files, bug, { outcome: "rejected" });
+  return { bug, next: "again", reason: v.reason };
+}
+
+function commitMessage(s: BugState): string {
+  const p = s.payload;
+  const changed = s.changed ?? "no description";
+  return [
+    `Fix ${s.bug}, ${p.finding.rule}: ${changed.slice(0, 60)}`,
+    "",
+    bugLine(s.bug),
+    `Rule: ${p.finding.rule}`,
+    `Seed: ${p.seed}`,
+    `Night: ${p.night}`,
+    `Fixer: ${changed}`,
+    ...(s.session ? [`Tirion session: ${s.session}`] : []),
+  ].join("\n");
+}
+
+/** The worktree's commit for this bug, made now unless a run before a crash made it already. */
+function worktreeCommit(ctx: NightContext, s: BugState): string {
+  const head = ctx.repo.sha("HEAD", s.worktree!);
+  if (head !== s.base && ctx.repo.message(head).split("\n").includes(bugLine(s.bug))) return head;
+  return ctx.repo.commit(s.worktree!, [...FIX_FOLDERS], commitMessage(s));
+}
+
+export async function commitStep(ctx: NightContext, bug: string): Promise<StepOut> {
+  const s = mustState(ctx.files, bug);
+  const already = ctx.repo.findBugCommit(ctx.branch, bug);
+  if (already) {
+    log(ctx, "commit", "already", bug, { commit: already, branch: ctx.branch });
+    updateState(ctx.files, bug, { commit: already });
+    return { bug, next: "go" };
+  }
+  const oldTip = ctx.repo.sha(ctx.branch);
+  const sha = worktreeCommit(ctx, s);
+  if (ctx.repo.sha(`${sha}^`) !== oldTip) throw new Error(`${bug}: ${ctx.branch} moved since the fix began; not committing`);
+  ctx.repo.advance(ctx.branch, sha, oldTip);
+  updateState(ctx.files, bug, { commit: sha });
+  log(ctx, "commit", "done", bug, { commit: sha, branch: ctx.branch });
+  return { bug, next: "go" };
+}
+
+export async function filmStep(ctx: NightContext, bug: string): Promise<StepOut> {
+  const s = mustState(ctx.files, bug);
+  const before = ctx.repo.sha(`${s.commit!}^`);
+  const r = await ctx.film.film({ bug, bugDir: bugDir(ctx.files, bug), recording: s.shrunk!, before, after: s.commit! });
+  log(ctx, "film", r.filmed ? "done" : "planned", bug, { file: r.file });
+  updateState(ctx.files, bug, { outcome: "committed" });
+  return { bug, next: "go" };
+}

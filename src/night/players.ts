@@ -1,0 +1,95 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { BugQueue } from "../bugs/queue.ts";
+import { type LogEntry, appendLog } from "../log/runLog.ts";
+import { scan } from "../scan/scan.ts";
+import type { ScanResult, ScanTask } from "../scan/types.ts";
+import type { RunFiles } from "./files.ts";
+import type { PlayerSettings } from "./settings.ts";
+
+const PLAY = "play";
+
+/** Night number `index` of the endless list: every style of a night, every night of a seed, then the next seed. */
+export function taskAt(p: PlayerSettings, index: number): ScanTask {
+  const perSeed = p.nights.length * p.styles.length;
+  const inSeed = index % perSeed;
+  return {
+    seed: p.firstSeed + Math.floor(index / perSeed),
+    night: p.nights[Math.floor(inSeed / p.styles.length)]!,
+    style: p.styles[inSeed % p.styles.length]!,
+  };
+}
+
+/** Where the Players stopped: after the last batch the log records. A restart goes on from there. */
+export function playedSoFar(entries: readonly LogEntry[]): number {
+  for (let k = entries.length - 1; k >= 0; k--) {
+    const e = entries[k]!;
+    if (e.step === PLAY && e.result === "batch" && typeof e.data?.next === "number") return e.data.next;
+  }
+  return 0;
+}
+
+export interface PlayersOptions {
+  settings: PlayerSettings;
+  files: RunFiles;
+  gameDir: string;
+  queue: BugQueue;
+  /** Nights already played, from the log. */
+  start: number;
+}
+
+/** Plays nights in worker threads and puts every finding in the queue. Always plays the game folder's current tip. */
+export class Players {
+  played: number;
+  private readonly o: PlayersOptions;
+
+  constructor(o: PlayersOptions) {
+    this.o = o;
+    this.played = o.start;
+  }
+
+  private batch(): ScanTask[] {
+    const p = this.o.settings;
+    const end = p.maxNights === null ? this.played + p.batch : Math.min(this.played + p.batch, p.maxNights);
+    return Array.from({ length: Math.max(0, end - this.played) }, (_, k) => taskAt(p, this.played + k));
+  }
+
+  private save(r: ScanResult, commit: string): number {
+    if (!r.recording || !r.findings.length) return 0;
+    const dir = join(this.o.files.recordings, commit);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `s${r.task.seed}-n${r.task.night}-${r.task.style}.json`);
+    writeFileSync(file, `${JSON.stringify(r.recording)}\n`);
+    r.findings.forEach((finding, k) => {
+      const situation = r.situations[k]!;
+      const { seed, night, style } = r.task;
+      this.o.queue.report({ recording: file, finding, situation, gameCommit: r.recording!.gameCommit, seed, night, style, steps: r.recording!.steps });
+    });
+    return r.findings.length;
+  }
+
+  /** One batch: play, queue the findings, log where to go on from. */
+  private async playBatch(tasks: ScanTask[]): Promise<void> {
+    const s = this.o.settings;
+    const summary = await scan({ checkout: this.o.gameDir, seeds: [], nights: [], styles: [], tasks, workers: s.workers });
+    let findings = 0;
+    let commit = "unknown";
+    for (const r of summary.results) {
+      commit = r.recording?.gameCommit ?? commit;
+      findings += this.save(r, commit);
+    }
+    this.played += tasks.length;
+    appendLog(this.o.files.log, { step: PLAY, result: "batch", data: { from: this.played - tasks.length, next: this.played, nights: tasks.length, findings, seconds: Math.round(summary.wallSeconds * 10) / 10 } });
+  }
+
+  async run(until: number, stop: AbortSignal): Promise<void> {
+    while (!stop.aborted && Date.now() < until) {
+      const tasks = this.batch();
+      if (!tasks.length) break;
+      await this.playBatch(tasks);
+      await sleep(0); // let the bug loop's timers run between batches
+    }
+    appendLog(this.o.files.log, { step: PLAY, result: "stopped", data: { nights: this.played } });
+  }
+}
