@@ -20,11 +20,17 @@ export interface RefereeAnswer {
   verdict: Verdict;
   /** One reason, at most 200 characters. */
   reason: string;
-  /** When the agent call failed: its message, for the log. */
-  error?: string;
 }
 
-/** Decides whether a finding is a bug: the Omega agent is in src/referee; the simple one stays for the kill test. */
+/** The Referee could not be asked (the call failed): no verdict, the bug is tried again later. */
+export class RefereeUnavailableError extends Error {
+  readonly code = "referee_unavailable";
+}
+
+/**
+ * Decides whether a finding is a bug: the Omega agent is in src/referee; the simple one stays for the kill test.
+ * `decide` throws RefereeUnavailableError when the call itself failed.
+ */
 export interface Referee {
   decide(input: RefereeInput): Promise<RefereeAnswer>;
 }

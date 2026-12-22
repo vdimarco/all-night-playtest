@@ -14,8 +14,26 @@ export const CLAUDE_DIRS = (): string[] => [
   "/usr/local/bin", "/usr/bin", "/bin",
 ];
 
-/** claude's arguments: print mode, JSON out, no tools at all, one model. The prompt goes on stdin. */
-export const claudeArgs = (model: string): string[] => ["-p", "--output-format", "json", "--tools", "", "--model", model];
+/**
+ * claude's arguments: print mode started clean (no personal instructions, hooks,
+ * plugins, MCP servers or saved session), the request's system text as the whole
+ * system prompt, JSON out, no tools at all, one model. The rest goes on stdin.
+ */
+export const claudeArgs = (model: string, system: string): string[] => [
+  "-p", "--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--system-prompt", system,
+  "--output-format", "json", "--tools", "", "--model", model,
+];
+
+/** A failed claude run, with claude's own error text. Callers find it in an error's causes (see agentErrorText). */
+export class ClaudeCallError extends Error {
+  readonly code = "claude_call_failed";
+}
+
+/** claude's own words when the error, or one of its causes, is a failed claude run; else the error's message. */
+export function agentErrorText(e: unknown): string {
+  for (let c: unknown = e, k = 0; c && k < 8; c = (c as { cause?: unknown }).cause, k++) if (c instanceof ClaudeCallError) return c.message;
+  return e instanceof Error ? e.message : String(e);
+}
 
 export interface ProcessOutput {
   code: number | null;
@@ -62,21 +80,33 @@ export interface ClaudeProviderOptions {
 
 const text = (m: Message): string => (typeof m.content === "string" ? m.content : m.content.map((p) => ("text" in p && typeof p.text === "string" ? p.text : "")).join(""));
 
-/** The whole conversation as one prompt: the system text first, then each turn with its role. */
-export function promptOf(request: ModelRequest): string {
-  return request.messages.map((m) => (m.role === "system" ? text(m) : `[${m.role}]\n${text(m)}`)).join("\n\n");
+/** The request's system messages, for --system-prompt. */
+export function systemOf(request: ModelRequest): string {
+  return request.messages.filter((m) => m.role === "system").map(text).join("\n\n");
 }
+
+/** The rest of the conversation for stdin: one turn as it is, more turns each with its role. */
+export function promptOf(request: ModelRequest): string {
+  const turns = request.messages.filter((m) => m.role !== "system");
+  if (turns.length === 1) return text(turns[0]!);
+  return turns.map((m) => `[${m.role}]\n${text(m)}`).join("\n\n");
+}
+
+const short = (s: string): string => s.trim().replace(/\s+/g, " ").slice(0, 400);
 
 /** The answer text from claude's JSON output; throws when the run failed. */
 export function resultOf(out: ProcessOutput): string {
-  if (out.timedOut) throw new Error("claude ran past its time limit");
-  let v: { result?: unknown; is_error?: unknown } = {};
+  if (out.timedOut) throw new ClaudeCallError("claude ran past its time limit");
+  let v: { result?: unknown; is_error?: unknown; subtype?: unknown } = {};
   try {
     v = JSON.parse(out.stdout.trim()) as typeof v;
   } catch {
-    throw new Error(`claude gave no JSON (exit ${out.code}): ${out.stderr.trim().slice(0, 200)}`);
+    throw new ClaudeCallError(`claude gave no JSON (exit ${out.code}): ${short(out.stderr || out.stdout) || "no output"}`);
   }
-  if (v.is_error === true || out.code !== 0 || typeof v.result !== "string") throw new Error(`claude failed (exit ${out.code}): ${String(v.result ?? "").slice(0, 200)}`);
+  if (v.is_error === true || out.code !== 0 || typeof v.result !== "string") {
+    const said = [typeof v.result === "string" ? v.result : "", typeof v.subtype === "string" ? `(${v.subtype})` : "", out.stderr].filter((s) => s.trim()).join(" ");
+    throw new ClaudeCallError(`claude failed (exit ${out.code}): ${short(said) || "no error text"}`);
+  }
   return v.result;
 }
 
@@ -96,7 +126,7 @@ export function claudeProvider(o: ClaudeProviderOptions): ModelProvider {
     generate: async (request: ModelRequest): Promise<ModelResponse> => {
       mkdirSync(o.scratch, { recursive: true });
       const program = o.program ?? firstExecutable(CLAUDE_DIRS(), "claude");
-      const out = await spawner(program, claudeArgs(model), { cwd: o.scratch, env: fixerEnv(process.env, model), stdin: promptOf(request), timeoutMs });
+      const out = await spawner(program, claudeArgs(model, systemOf(request)), { cwd: o.scratch, env: fixerEnv(process.env, model), stdin: promptOf(request), timeoutMs });
       return { content: resultOf(out) };
     },
   };

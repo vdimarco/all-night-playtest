@@ -13,7 +13,8 @@ import { type LogEntry, appendLog, readLog } from "../src/log/runLog.ts";
 import { runFiles } from "../src/night/files.ts";
 import { Players, taskAt } from "../src/night/players.ts";
 import { DEFAULT_COACH } from "../src/night/settings.ts";
-import { nightsByStyle, nightsOf } from "../src/night/styleNights.ts";
+import { perStyle } from "../src/night/players.ts";
+import { nightsByStyle } from "../src/night/styleNights.ts";
 import { STYLES, type Style } from "../src/players/settings.ts";
 import { PROJECT_ROOT } from "../src/safety/paths.ts";
 import type { ScanTask } from "../src/scan/types.ts";
@@ -117,9 +118,7 @@ test("a rejected answer is asked again once with its errors; a second miss keeps
   assert.equal(kept.style, null);
   assert.equal(q.asked.length, 2, "asked again only once");
   assert.equal(kept.rejected.length, 2);
-  const broken = await agentCoach(fakeProvider([])).write(INPUT);
-  assert.equal(broken.style, null);
-  assert.match(String(broken.error), /no more answers/);
+  await assert.rejects(agentCoach(fakeProvider([])).write(INPUT), /no more answers/, "a failed call is no Coach answer");
 });
 
 const NIGHT = { startIndex: 0, date: "2026-12-22", endsAt: "2099-01-01T00:00:00.000Z" };
@@ -135,7 +134,7 @@ function loopFor(dir: string, coach: Coach, over: { addStyle?: (s: Style) => voi
 }
 
 const playLine = (log: string, from: number, tasks: ScanTask[]): LogEntry =>
-  appendLog(log, { step: "play", result: "batch", data: { from, next: from + tasks.length, nights: tasks.length, styles: nightsOf(tasks), findings: 0 } });
+  appendLog(log, { step: "play", result: "batch", data: { from, next: from + tasks.length, nights: tasks.length, perStyle: perStyle(tasks), findings: 0 } });
 
 test("the Coach is asked after the set nights with no new bug, at most the set times a night; rejections are logged", async () => {
   const dir = scratch();
@@ -159,14 +158,45 @@ test("the Coach is asked after the set nights with no new bug, at most the set t
   assert.equal(loop.due(), false, "at most once a night");
 });
 
+test("a failed Coach call is logged, does not count toward perNight, and is tried again after a wait", async () => {
+  const dir = scratch();
+  const log = runFiles(dir).log;
+  appendLog(log, { step: "night", result: "start", data: { date: NIGHT.date, endsAt: NIGHT.endsAt } });
+  appendLog(log, { step: "play", result: "batch", data: { from: 0, next: 20 } });
+  const p = fakeProvider([]);
+  const loop = loopFor(dir, agentCoach(p), { afterNights: 8, perNight: 1 });
+  assert.equal(loop.due(), true);
+  const t0 = Date.now();
+  assert.equal(await loop.turn(new AbortController().signal), null);
+  const failed = readLog(log).entries.findLast((e) => e.step === "coach")!;
+  assert.equal(failed.result, "unavailable");
+  assert.match(String(failed.data?.error), /no more answers/);
+  assert.equal(failed.data?.waitSeconds, 60);
+  assert.ok(loop.retryAt >= t0 + 59_000);
+  assert.equal(loop.due(), false, "not again before the wait");
+  assert.equal(nightsWithoutNews(readLog(log).entries), 20, "a failed call is not a Coach run");
+  loop.retryAt = 0;
+  assert.equal(loop.due(), true, "the failed call did not use up perNight");
+  for (let k = 0; k < 2; k++) {
+    await loop.turn(new AbortController().signal);
+    loop.retryAt = 0;
+  }
+  const third = readLog(log).entries.findLast((e) => e.step === "coach")!;
+  assert.deepEqual([third.data?.inARow, third.data?.waitSeconds], [3, 600]);
+  assert.match(String(third.data?.note), /waiting 10 minutes/);
+  p.generate = async () => ({ content: answer() });
+  assert.equal((await loop.turn(new AbortController().signal))?.style?.name, "wall-hugger");
+  assert.equal(loop.due(), false, "a real run counts toward perNight");
+});
+
 test("a failing or slow Coach never stops the Players", async () => {
   const dir = scratch();
   const files = runFiles(dir);
   appendLog(files.log, { step: "play", result: "batch", data: { from: 0, next: 100 } });
   const throwing: Coach = { write: async () => { throw new Error("the Coach blew up"); } };
   const stop = new AbortController();
-  await loopFor(dir, throwing).run(Date.now() + 5_000, stop.signal, () => readLog(files.log).entries.some((e) => e.result === "error"));
-  assert.match(String(readLog(files.log).entries.find((e) => e.step === "coach" && e.result === "error")?.data?.error), /blew up/);
+  await loopFor(dir, throwing).run(Date.now() + 5_000, stop.signal, () => readLog(files.log).entries.some((e) => e.result === "unavailable"));
+  assert.match(String(readLog(files.log).entries.find((e) => e.step === "coach" && e.result === "unavailable")?.data?.error), /blew up/);
 
   const slowDir = scratch();
   appendLog(runFiles(slowDir).log, { step: "play", result: "batch", data: { from: 0, next: 100 } });
@@ -208,12 +238,12 @@ test("a restart keeps the new style and goes on with new seeds for it", async ()
   const dir = scratch();
   const files = runFiles(dir);
   appendLog(files.log, { step: "night", result: "start", data: { date: NIGHT.date, endsAt: NIGHT.endsAt } });
-  appendLog(files.log, { step: "play", result: "batch", data: { from: 0, next: 8, styles: { careful: 4, clumsy: 4 } } });
+  appendLog(files.log, { step: "play", result: "batch", data: { from: 0, next: 8, perStyle: { careful: 4, clumsy: 4 } } });
   const queue = new BugQueue({ filePath: files.queue, logPath: files.log });
   const first = new Players({ settings: { ...PLAYERS, maxNights: 14 }, files, gameDir: dir, queue, start: 8, byStyle: nightsByStyle(readLog(files.log).entries, PLAYERS.styles) });
   const loop = loopFor(dir, agentCoach(fakeProvider([answer()])), { addStyle: (s) => first.addStyle(s) });
   const out = await loop.turn(new AbortController().signal);
-  assert.equal(out.style?.name, "wall-hugger");
+  assert.equal(out?.style?.name, "wall-hugger");
   assert.equal(readLog(files.log).entries.at(-1)?.result, "style");
   const played: ScanTask[] = [];
   const fake = (p: Players) => async (tasks: ScanTask[]) => {

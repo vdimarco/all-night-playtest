@@ -2,6 +2,7 @@ import type { LogEntry } from "../log/runLog.ts";
 import { nightsByStyle } from "../night/styleNights.ts";
 import type { NightInfo } from "../night/tally.ts";
 import { RULE_NAMES } from "../rules/types.ts";
+import { UNAVAILABLE } from "../referee/retry.ts";
 
 /** The Coach's lines in the run log. */
 export const COACH = "coach";
@@ -45,17 +46,25 @@ const playedNights = (e: LogEntry): number => {
   return 0;
 };
 
-/** Nights played since the last new bug or the last Coach run, whichever came later. */
+/** Nights played since the last new bug or the last Coach run, whichever came later. A Coach call that failed is no run. */
 export function nightsWithoutNews(entries: readonly LogEntry[]): number {
   let nights = 0;
+  let failed = 0;
   for (let k = entries.length - 1; k >= 0; k--) {
     const e = entries[k]!;
+    if (e.step === COACH && e.result === UNAVAILABLE) failed++;
+    if (e.step === COACH && e.result === "start" && failed > 0) {
+      failed--;
+      continue;
+    }
     if ((e.step === "find" && e.result === "new") || (e.step === COACH && e.result === "start")) break;
     if (e.step === "play" && (e.result === "batch" || e.result === "error")) nights += playedNights(e);
   }
   return nights;
 }
 
-/** Coach runs started tonight. */
-export const coachRunsTonight = (entries: readonly LogEntry[], night: NightInfo): number =>
-  entries.slice(night.startIndex).filter((e) => e.step === COACH && e.result === "start").length;
+/** Coach runs tonight: starts, less the calls that failed (those do not count toward perNight). */
+export function coachRunsTonight(entries: readonly LogEntry[], night: NightInfo): number {
+  const coach = entries.slice(night.startIndex).filter((e) => e.step === COACH);
+  return coach.filter((e) => e.result === "start").length - coach.filter((e) => e.result === UNAVAILABLE).length;
+}

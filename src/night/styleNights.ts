@@ -12,13 +12,6 @@ export function styleTask(p: Pick<PlayerSettings, "firstSeed" | "nights">, style
   return { seed: p.firstSeed + Math.floor(k / p.nights.length), night: p.nights[k % p.nights.length]!, style: style.name, settings: style.settings };
 }
 
-/** Nights of each style in a list of tasks: the `styles` of a "play" line. */
-export function nightsOf(tasks: readonly ScanTask[]): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const t of tasks) out[t.style] = (out[t.style] ?? 0) + 1;
-  return out;
-}
-
 /** Nights style number `j` of `count` got in the first `n` of the old fixed round. */
 const roundShare = (n: number, j: number, count: number): number => Math.floor(n / count) + (n % count > j ? 1 : 0);
 
@@ -27,7 +20,7 @@ function addTo(out: Map<string, number>, name: string, n: number): void {
 }
 
 function addLine(out: Map<string, number>, data: Record<string, unknown>, builtIns: readonly string[]): void {
-  const styles = data.styles;
+  const styles = data.perStyle;
   if (typeof styles === "object" && styles !== null) {
     for (const [name, n] of Object.entries(styles)) if (typeof n === "number") addTo(out, name, n);
     return;
@@ -38,7 +31,7 @@ function addLine(out: Map<string, number>, data: Record<string, unknown>, builtI
   builtIns.forEach((name, j) => addTo(out, name, roundShare(next, j, builtIns.length) - roundShare(from, j, builtIns.length)));
 }
 
-/** Nights each style has played, from the "play" lines of the log, so a restart goes on with new seeds. */
+/** Nights each style has played, from the `perStyle` of the "play" lines, so a restart goes on with new seeds. */
 export function nightsByStyle(entries: readonly LogEntry[], builtIns: readonly string[]): Map<string, number> {
   const out = new Map<string, number>();
   for (const e of entries) {

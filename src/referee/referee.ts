@@ -1,5 +1,6 @@
 import { type ModelProvider, runAgent } from "@future-agi/omega-core";
-import type { Referee, RefereeAnswer, RefereeInput, Verdict } from "../night/steps/referee.ts";
+import { type Referee, type RefereeAnswer, type RefereeInput, RefereeUnavailableError, type Verdict } from "../night/steps/referee.ts";
+import { agentErrorText } from "./claudeProvider.ts";
 import { oneLine } from "../night/fixer.ts";
 import { RULE_TEXT } from "../night/prompt.ts";
 
@@ -70,8 +71,8 @@ const RETRY = "Your last answer did not match the schema. Answer again with exac
 
 /**
  * The Referee: an Omega agent with an empty tool list, run with runAgent. An answer
- * that does not match the schema is asked again once; a second miss, or a model
- * that fails, becomes "needs V".
+ * that does not match the schema is asked again once; a second miss becomes "needs V".
+ * A call that fails is no verdict: it throws RefereeUnavailableError with claude's own error text.
  */
 export function agentReferee(provider: ModelProvider): Referee {
   return {
@@ -83,8 +84,7 @@ export function agentReferee(provider: ModelProvider): Referee {
         const second = await ask(provider, `${prompt}\n\n${RETRY}`);
         return second.answer ?? { verdict: "needs V", reason: "the Referee's answer did not match the schema twice" };
       } catch (e) {
-        const error = oneLine(e instanceof Error ? e.message : String(e));
-        return { verdict: "needs V", reason: oneLine(`the Referee could not answer: ${error}`), error };
+        throw new RefereeUnavailableError(oneLine(agentErrorText(e)) || "the Referee call failed", { cause: e });
       }
     },
   };

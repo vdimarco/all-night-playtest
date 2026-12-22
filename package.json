@@ -30,7 +30,8 @@
     "judge": "node src/cli/judge.ts",
     "night": "node src/cli/night.ts",
     "report": "node src/cli/report.ts",
-    "kill-test": "node src/cli/kill-test.ts"
+    "kill-test": "node src/cli/kill-test.ts",
+    "agents-check": "node src/cli/agents-check.ts"
   },
   "dependencies": {
     "@future-agi/omega-core": "^1.9.0",

@@ -156,7 +156,7 @@ export class BugLoop {
     }
     const s = mustState(this.ctx.files, t.bug);
     updateState(this.ctx.files, t.bug, { blocked: null });
-    if (s.blocked === "unavailable") return this.requeueUnavailable(t, lease, s.waitSeconds ?? this.ctx.settings.fixer.retryWaitSeconds);
+    if (s.blocked === "unavailable") return this.requeueUnavailable(t, lease, s.waitSeconds ?? this.ctx.settings.fixer.retryWaitSeconds, s.why ?? "provider unavailable");
     if (s.blocked === "cap" || s.blocked === "stopped") {
       lease.settle((id) => this.queue.defer(id, s.blocked === "cap" ? "Fixer cap reached" : "stopped"));
       this.log("bug", "paused", t.bug, { why: s.blocked });
@@ -167,11 +167,11 @@ export class BugLoop {
     return "worked";
   }
 
-  /** The provider was not there: back in the queue without using an attempt, after a wait. */
-  private requeueUnavailable(t: TakenBug, lease: HeldLease, waitSeconds: number): Turn {
+  /** The provider or the Referee was not there: back in the queue without using an attempt, after a wait. */
+  private requeueUnavailable(t: TakenBug, lease: HeldLease, waitSeconds: number, why: string): Turn {
     const waitMs = waitSeconds * 1000;
-    lease.settle((id) => this.queue.defer(id, "the model provider was not there", waitMs));
-    this.log("bug", "requeued", t.bug, { why: "provider unavailable", waitSeconds });
+    lease.settle((id) => this.queue.defer(id, why, waitMs));
+    this.log("bug", "requeued", t.bug, { why, waitSeconds });
     return { unavailableMs: waitMs };
   }
 

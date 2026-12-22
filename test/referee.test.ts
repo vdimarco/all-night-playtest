@@ -46,7 +46,7 @@ test("an answer off the schema is asked again once, then becomes needs V", async
   assert.equal((await agentReferee(q).decide(INPUT)).verdict, "needs V");
   assert.equal(q.asked.length, 2, "asked again only once");
   const broken = fakeProvider([]);
-  assert.equal((await agentReferee(broken).decide(INPUT)).verdict, "needs V");
+  await assert.rejects(agentReferee(broken).decide(INPUT), { name: "Error", message: /no more answers/ }, "a failed call is no verdict");
 });
 
 test("the schema: verdict from the list, one reason of at most 200 characters, nothing else", () => {
@@ -75,7 +75,7 @@ test("the text map shows buildings and bodies round the place", () => {
   assert.equal(rows[11]![9], ".");
 });
 
-test("the claude provider: print mode, JSON, no tools, prompt on stdin, scratch folder, the Fixer's short environment", async () => {
+test("the claude provider: clean print mode, JSON, no tools, prompt on stdin, scratch folder, the Fixer's short environment", async () => {
   let seen: Parameters<Spawner> | null = null;
   const spawner: Spawner = async (...a) => {
     seen = a;
@@ -90,8 +90,8 @@ test("the claude provider: print mode, JSON, no tools, prompt on stdin, scratch 
   }
   const [program, args, o] = seen!;
   assert.equal(program, "/bin/true");
-  assert.deepEqual(args, ["-p", "--output-format", "json", "--tools", "", "--model", "claude-sonnet-5-5"]);
-  assert.deepEqual(claudeArgs("m"), ["-p", "--output-format", "json", "--tools", "", "--model", "m"]);
+  assert.deepEqual(args, claudeArgs("claude-sonnet-5-5", args[5]!));
+  assert.match(args[5]!, /You are the Referee/);
   assert.deepEqual(Object.keys(o.env).sort(), [...FIXER_ENV_NAMES].sort());
   assert.equal(o.cwd, "night/.tmp/agent-scratch-test");
   assert.equal(o.timeoutMs, 1234);

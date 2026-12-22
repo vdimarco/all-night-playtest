@@ -28,6 +28,8 @@ export interface BugState {
   blocked?: Blocked | null;
   /** How long to wait before the next try after the provider was not there, s. */
   waitSeconds?: number;
+  /** Which agent was not there, for the log: "provider unavailable" (the Fixer) or "referee unavailable". */
+  why?: string;
   /** The Tirion session a run resumed, so a session is resumed only once. */
   resumed?: string;
   outcome?: Outcome;

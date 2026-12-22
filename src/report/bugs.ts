@@ -47,8 +47,9 @@ function measured(own: readonly LogEntry[]): string {
 }
 
 function referee(own: readonly LogEntry[]): string {
-  const r = own.findLast((e) => e.step === "referee");
-  if (!r) return "not asked";
+  const failed = own.filter((e) => e.step === "referee" && e.result === "unavailable").length;
+  const r = own.findLast((e) => e.step === "referee" && e.result !== "unavailable");
+  if (!r) return failed ? `no answer: referee unavailable ${failed} time${failed === 1 ? "" : "s"}` : "not asked";
   const error = str(field(r, "error"));
   return `${r.result}: ${str(field(r, "reason")) ?? "no reason in the log"}${error ? ` (error: ${error})` : ""}`;
 }

@@ -1,5 +1,6 @@
 import { type ModelProvider, runAgent } from "@future-agi/omega-core";
 import { oneLine } from "../night/fixer.ts";
+import { agentErrorText } from "../referee/claudeProvider.ts";
 import { STYLE_NAMES, type StyleSettings } from "../players/settings.ts";
 import { RULE_TEXT } from "../night/prompt.ts";
 import { COACH_SCHEMA, type CoachStyle, checkCoachAnswer } from "./answer.ts";
@@ -24,8 +25,11 @@ export interface CoachOutcome {
   /** The new style, or null: the current styles are kept. */
   style: CoachStyle | null;
   rejected: Rejection[];
-  /** When the agent call failed: its message. */
-  error?: string;
+}
+
+/** The Coach could not be asked (the call failed): not a Coach run, it is tried again later. */
+export class CoachUnavailableError extends Error {
+  readonly code = "coach_unavailable";
 }
 
 export interface Coach {
@@ -83,8 +87,8 @@ async function tries(provider: ModelProvider, input: CoachInput, rejected: Rejec
 
 /**
  * The Coach: an Omega agent with an empty tool list, run with runAgent. An answer
- * off the schema is asked again once with its errors; a second miss, or a model
- * that fails, keeps the current styles.
+ * off the schema is asked again once with its errors; a second miss keeps the
+ * current styles. A call that fails throws CoachUnavailableError with claude's own error text.
  */
 export function agentCoach(provider: ModelProvider): Coach {
   return {
@@ -93,7 +97,7 @@ export function agentCoach(provider: ModelProvider): Coach {
       try {
         return { style: await tries(provider, input, rejected), rejected };
       } catch (e) {
-        return { style: null, rejected, error: oneLine(e instanceof Error ? e.message : String(e)) };
+        throw new CoachUnavailableError(oneLine(agentErrorText(e)) || "the Coach call failed", { cause: e });
       }
     },
   };

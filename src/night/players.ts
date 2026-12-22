@@ -9,7 +9,7 @@ import { type Style, styleByName } from "../players/settings.ts";
 import { errorMessage, isFatal } from "./errors.ts";
 import type { RunFiles } from "./files.ts";
 import type { PlayerSettings } from "./settings.ts";
-import { nightsOf, styleTask } from "./styleNights.ts";
+import { styleTask } from "./styleNights.ts";
 
 const PLAY = "play";
 
@@ -33,7 +33,7 @@ export function playedSoFar(entries: readonly LogEntry[]): number {
   return 0;
 }
 
-/** Nights per style, for the log. */
+/** Nights per style, for the log's `perStyle`: what the Coach and the report read. */
 export function perStyle(tasks: readonly ScanTask[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const t of tasks) out[t.style] = (out[t.style] ?? 0) + 1;
@@ -115,7 +115,7 @@ export class Players {
       findings += this.save(r, commit);
     }
     this.played += tasks.length;
-    const data = { from: this.played - tasks.length, next: this.played, nights: tasks.length, perStyle: perStyle(tasks), styles: nightsOf(tasks), findings, seconds: Math.round(summary.wallSeconds * 10) / 10 };
+    const data = { from: this.played - tasks.length, next: this.played, nights: tasks.length, perStyle: perStyle(tasks), findings, seconds: Math.round(summary.wallSeconds * 10) / 10 };
     appendLog(this.o.files.log, { step: PLAY, result: "batch", data });
   }
 
@@ -142,7 +142,7 @@ export class Players {
     } catch (err) {
       if (isFatal(err)) throw err;
       this.played += tasks.length;
-      appendLog(this.o.files.log, { step: PLAY, result: "error", data: { from: this.played - tasks.length, next: this.played, styles: nightsOf(tasks), error: errorMessage(err) } });
+      appendLog(this.o.files.log, { step: PLAY, result: "error", data: { from: this.played - tasks.length, next: this.played, perStyle: perStyle(tasks), error: errorMessage(err) } });
       return false;
     }
   }

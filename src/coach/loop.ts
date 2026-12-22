@@ -8,6 +8,7 @@ import type { CoachStyle } from "./answer.ts";
 import type { Coach, CoachInput, CoachOutcome } from "./coach.ts";
 import { COACH, coachRunsTonight, nightsWithoutNews, silentRules, styleRecords } from "./stats.ts";
 import { saveCoachStyle } from "./store.ts";
+import { UNAVAILABLE, failsInARow, retryAfter } from "../referee/retry.ts";
 
 export interface CoachLoopOptions {
   settings: CoachSettings;
@@ -63,6 +64,7 @@ export class CoachLoop {
   due(): boolean {
     const entries = readLog(this.o.log).entries;
     const s = this.o.settings;
+    if (Date.now() < this.retryAt) return false;
     return coachRunsTonight(entries, this.o.night) < s.perNight && nightsWithoutNews(entries) >= s.afterNights;
   }
 
@@ -80,17 +82,36 @@ export class CoachLoop {
     return { styles: records.map((r) => ({ ...r, settings: settingsOf.get(r.name)! })), silent: silentRules(records), harder };
   }
 
-  /** One Coach run: ask, log each rejected answer, then keep the new style or the current ones. */
-  async turn(stop: AbortSignal, until = Infinity): Promise<CoachOutcome> {
+  /** No Coach call before this time (ms): set after a call failed. */
+  retryAt = 0;
+
+  /**
+   * One Coach run: ask, log each rejected answer, then keep the new style or the current ones.
+   * A call that fails is logged as "unavailable", is not a run, and is tried again after a wait.
+   */
+  async turn(stop: AbortSignal, until = Infinity): Promise<CoachOutcome | null> {
     const harder = this.o.noBugsLeft();
     const input = this.input(harder);
     this.log("start", { harder, silent: input.silent, styles: input.styles.length });
-    const out = await this.o.coach.write(input);
+    let out: CoachOutcome;
+    try {
+      out = await this.o.coach.write(input);
+    } catch (err) {
+      this.unavailable(errorMessage(err));
+      return null;
+    }
     if (stop.aborted || Date.now() >= until) return out; // the night is over: nothing more is written
     for (const r of out.rejected) this.log("rejected", { errors: r.errors, answer: r.answer });
     if (out.style) this.keep(out.style);
-    else this.log("kept", { styles: this.styles.length, ...(out.error ? { error: out.error } : {}) });
+    else this.log("kept", { styles: this.styles.length });
     return out;
+  }
+
+  private unavailable(error: string): void {
+    const inARow = failsInARow(readLog(this.o.log).entries, COACH, ["start"]) + 1;
+    const wait = retryAfter(inARow);
+    this.retryAt = Date.now() + wait.waitSeconds * 1000;
+    this.quietLog({ step: COACH, result: UNAVAILABLE, data: { reason: "coach unavailable", error, inARow, ...wait } });
   }
 
   private keep(style: CoachStyle): void {

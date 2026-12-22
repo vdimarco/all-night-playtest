@@ -15,7 +15,8 @@ import { fixerPrompt } from "./prompt.ts";
 import type { NightSettings } from "./settings.ts";
 import { FIX_FOLDERS, type Judge } from "./steps/judge.ts";
 import type { FilmCrew } from "./steps/film.ts";
-import type { Referee } from "./steps/referee.ts";
+import { type Referee, type RefereeAnswer, RefereeUnavailableError } from "./steps/referee.ts";
+import { UNAVAILABLE, failsInARow, retryAfter } from "../referee/retry.ts";
 import { killStrays } from "./strays.ts";
 import { LOG, type NightInfo, fixerRunsTonight, fixerStartsFor, judgedAttempts, lastRejection } from "./tally.ts";
 
@@ -138,14 +139,33 @@ export async function shrinkStep(ctx: NightContext, bug: string): Promise<StepOu
   return { bug, next: "go" };
 }
 
+/**
+ * The Referee call failed: no verdict. Log "referee unavailable" with the error and
+ * put the bug back, no attempt used, to try again after a minute, or ten minutes
+ * once three calls in a row (any bugs) have failed.
+ */
+function refereeUnavailable(ctx: NightContext, bug: string, error: string): never {
+  const inARow = failsInARow(readLog(ctx.files.log).entries, "referee") + 1;
+  const wait = retryAfter(inARow);
+  log(ctx, "referee", UNAVAILABLE, bug, { reason: "referee unavailable", error, inARow, ...wait });
+  updateState(ctx.files, bug, { waitSeconds: wait.waitSeconds, why: "referee unavailable" });
+  block(ctx, bug, "unavailable");
+}
+
 export async function refereeStep(ctx: NightContext, bug: string): Promise<StepOut> {
   const s = mustState(ctx.files, bug);
   const p = s.payload;
   const finding = s.finding ?? p.finding;
   const map = await compute({ kind: "place-map", checkout: ctx.repo.dir, recording: readRecording(s.shrunk ?? p.recording), finding });
   const code = codeAround(ctx.repo.dir, finding, p.situation.before);
-  const a = await ctx.referee.decide({ bug, finding, situation: p.situation, seed: p.seed, night: p.night, style: p.style, code, map });
-  log(ctx, "referee", a.verdict, bug, { reason: a.reason, ...(a.error ? { error: a.error } : {}) });
+  let a: RefereeAnswer;
+  try {
+    a = await ctx.referee.decide({ bug, finding, situation: p.situation, seed: p.seed, night: p.night, style: p.style, code, map });
+  } catch (e) {
+    if (!(e instanceof RefereeUnavailableError)) throw e;
+    refereeUnavailable(ctx, bug, e.message);
+  }
+  log(ctx, "referee", a.verdict, bug, { reason: a.reason });
   if (a.verdict === "bug") return { bug, next: "go" };
   return close(ctx, s, a.verdict === "intended" ? "not-a-bug" : "needs-v");
 }
@@ -246,7 +266,7 @@ export async function fixStep(ctx: NightContext, bug: string): Promise<StepOut> 
   const r = await runFixer({ bug, worktree: plan.worktree, promptFile, settings: ctx.settings.fixer, signal: ctx.stop, ...(resume ? { resume } : {}) });
   logFixEnd(ctx, bug, plan.run, r);
   if (r.status === "unavailable") {
-    updateState(ctx.files, bug, { waitSeconds: r.waitSeconds });
+    updateState(ctx.files, bug, { waitSeconds: r.waitSeconds, why: "provider unavailable" });
     block(ctx, bug, "unavailable");
   }
   if (r.status === "cancelled") block(ctx, bug, "stopped");

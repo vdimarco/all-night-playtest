@@ -84,7 +84,7 @@ async function cleanWorktrees(ctx: NightContext, flows: BugWorkflows): Promise<v
 }
 
 /** The one ModelProvider of the night's agents: the Referee and the Coach. */
-function providerOf(settings: NightSettings, files: RunFiles): ModelProvider {
+export function providerOf(settings: NightSettings, files: RunFiles): ModelProvider {
   const c = settings.crew;
   return claudeProvider({ model: c.agentModel, scratch: join(files.dir, "agent-scratch"), timeoutMs: c.agentSeconds * 1000 });
 }

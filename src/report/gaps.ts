@@ -6,7 +6,7 @@ const reason = (e: LogEntry): string => str(field(e, "reason")) ?? "no reason in
 
 function rejectedLine(e: LogEntry): string | null {
   if (e.step === "judge" && e.result === "rejected") return `${e.bug}: the Judge rejected the fix: ${reason(e)}`;
-  if (e.step === "referee" && e.result !== "bug") return `${e.bug}: the Referee said ${e.result}: ${reason(e)}`;
+  if (e.step === "referee" && e.result !== "bug" && e.result !== "unavailable") return `${e.bug}: the Referee said ${e.result}: ${reason(e)}`;
   if (e.step === "bug" && e.result === "set-aside") return `${e.bug}: set aside after errors: ${str(field(e, "error")) ?? "no error in the log"}`;
   if (e.step === "bug" && e.result === "out-of-attempts") return `${e.bug}: out of Fixer attempts`;
   return null;
@@ -33,12 +33,22 @@ function unfinishedRuns(entries: readonly LogEntry[]): string[] {
     .map((e) => `${e.bug}: Fixer run ${str(field(e, "run")) ?? "?"} has no end line, so its result was never checked`);
 }
 
+/** Referee calls that failed, per bug: each was no verdict, so the bug went back to wait. */
+function refereeFailures(entries: readonly LogEntry[]): string[] {
+  const byBug = new Map<string, { n: number; last: string }>();
+  for (const e of entries) {
+    if (e.step !== "referee" || e.result !== "unavailable") continue;
+    const b = byBug.get(e.bug ?? "?") ?? { n: 0, last: "" };
+    byBug.set(e.bug ?? "?", { n: b.n + 1, last: str(field(e, "error")) ?? "no error in the log" });
+  }
+  return [...byBug].map(([bug, b]) => `${bug}: the Referee call failed ${b.n} time${b.n === 1 ? "" : "s"} (referee unavailable), last: ${b.last}`);
+}
+
 function notChecked(entries: readonly LogEntry[], cutOff: number): string[] {
   const judged = entries.filter((e) => e.step === "judge");
   const sonar = judged.filter((e) => sonarOf(e) === "not checked").map((e) => `${e.bug}: SonarQube was not checked on the fix (${e.result})`);
   const films = entries.filter((e) => e.step === "film" && e.result !== "done").map((e) => `${e.bug}: the film was not made (${e.result})`);
-  const referee = entries.filter((e) => e.step === "referee" && str(field(e, "error"))).map((e) => `${e.bug}: the Referee had an error: ${str(field(e, "error"))}`);
-  const out = [...sonar, ...films, ...referee, ...unfinishedRuns(entries)];
+  const out = [...sonar, ...films, ...refereeFailures(entries), ...unfinishedRuns(entries)];
   if (!judged.length) out.push("No fix reached the Judge, so no fix was checked, SonarQube included.");
   if (cutOff) out.push(`${cutOff} cut-off log line${cutOff === 1 ? " was" : "s were"} skipped; what ${cutOff === 1 ? "it" : "they"} said is not in this report.`);
   return out;
