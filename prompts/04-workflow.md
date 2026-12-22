@@ -20,3 +20,7 @@ The Fixer program is a setting, so tests use a stand-in program instead of Tirio
 Kill test, as an automated test with the stand-in: start the night, kill -9 the process while the bug is in "fix", start the same command, and check that it continues at "fix" (shrink and referee do not run again), makes exactly one commit, and that the log shows both process ids. Also provide `npm run kill-test`, which does the same thing with readable output, for the video, and takes an option to use the real Tirion.
 
 Keep functions small. Do not commit or push. End with `npm run check` and the output of `npm run kill-test`, both real.
+
+One cause can be behind several jobs. Before shrink, and again before fix, replay the job's recording on the tip of playtest/<date>. If the rule no longer breaks there, log "already fixed" with the bug whose commit did it (test the commits in order) and close the job without a Fixer run. After each accepted fix, the Players switch to the new tip, so later nights look for what is still broken. Work on jobs in this order: more findings first, but no rule gets a third Fixer run while another rule with open jobs has had none.
+
+A dropped connection to the model provider was seen for real during this build, so test that path: the stand-in Fixer can exit with code 75 once and then succeed.

@@ -1,0 +1,86 @@
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { build } from "esbuild";
+import type { GameModule } from "./types.ts";
+
+/** The folders of a game checkout that the headless simulation needs. */
+const SIM_DIRS = ["src/sim", "src/city", "src/core"];
+
+/** What the bundle exports, taken from the game's own modules. */
+const ENTRY = `
+export { generateCity } from "./src/city/city";
+export { Game, newCampaign, PERSON_RADIUS, EXIT_SPEED, ENTER_RANGE } from "./src/sim/game";
+export { Driver } from "./src/sim/driver";
+export { PLAYER_CAR } from "./src/sim/car";
+`;
+
+export interface LoadedGame {
+  module: GameModule;
+  /** Folder of the checkout, absolute. */
+  checkout: string;
+  /** Commit of the checkout, or "unknown" when it is not a git folder. */
+  commit: string;
+  /** Hash of the simulation sources the bundle was built from. */
+  contentHash: string;
+}
+
+export const DEFAULT_CACHE = resolve(import.meta.dirname, "../../night/.cache/bundles");
+
+async function listSources(checkout: string): Promise<string[]> {
+  const files: string[] = [];
+  for (const dir of SIM_DIRS) {
+    const entries = await readdir(join(checkout, dir), { recursive: true });
+    for (const e of entries) if (e.endsWith(".ts")) files.push(join(dir, e));
+  }
+  return files.sort();
+}
+
+/** A hash of every simulation source file, name and content, so a changed checkout gets a new bundle. */
+export async function contentHash(checkout: string): Promise<string> {
+  const h = createHash("sha256");
+  for (const f of await listSources(checkout)) {
+    h.update(f).update("\0").update(await readFile(join(checkout, f))).update("\0");
+  }
+  return h.digest("hex").slice(0, 20);
+}
+
+export function gameCommit(checkout: string): string {
+  try {
+    return execFileSync("git", ["-C", checkout, "rev-parse", "--short=7", "HEAD"], { encoding: "utf8" }).trim();
+  } catch {
+    return "unknown";
+  }
+}
+
+async function bundle(checkout: string, outFile: string): Promise<void> {
+  const result = await build({
+    stdin: { contents: ENTRY, resolveDir: checkout, sourcefile: "night-playtest-entry.ts", loader: "ts" },
+    bundle: true,
+    format: "esm",
+    platform: "neutral",
+    write: false,
+    logLevel: "silent",
+  });
+  const code = result.outputFiles[0]?.text;
+  if (!code) throw new Error(`esbuild gave no output for ${checkout}`);
+  // Write then rename, so a reader never sees half a file.
+  const tmp = `${outFile}.${process.pid}.tmp`;
+  await writeFile(tmp, code);
+  await rename(tmp, outFile);
+}
+
+/** Bundle (or reuse) a game checkout's simulation and import it. */
+export async function loadGame(checkout: string, cacheDir: string = DEFAULT_CACHE): Promise<LoadedGame> {
+  const dir = resolve(checkout);
+  if (!existsSync(join(dir, "src/sim/game.ts"))) throw new Error(`no game checkout at ${dir} (src/sim/game.ts is missing)`);
+  const hash = await contentHash(dir);
+  await mkdir(cacheDir, { recursive: true });
+  const outFile = join(cacheDir, `game-${hash}.mjs`);
+  if (!existsSync(outFile)) await bundle(dir, outFile);
+  const module = (await import(pathToFileURL(outFile).href)) as GameModule;
+  return { module, checkout: dir, commit: gameCommit(dir), contentHash: hash };
+}

@@ -20,7 +20,11 @@
   "scripts": {
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck && npm test"
+    "check": "npm run typecheck && npm test",
+    "fetch-game": "bash scripts/fetch-game.sh night/game",
+    "play": "node src/cli/play.ts",
+    "replay": "node src/cli/replay.ts",
+    "scan": "node src/cli/scan.ts"
   },
   "dependencies": {
     "@future-agi/omega-core": "^1.9.0",
