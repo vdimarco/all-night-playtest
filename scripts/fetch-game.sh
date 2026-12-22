@@ -7,7 +7,7 @@ REPO="https://github.com/vdimarco/neon-shift"
 COMMIT="1df3b88"
 DEST="${1:-night/game}"
 
-if [ -f "$DEST/src/sim/game.ts" ]; then
+if [[ -f "$DEST/src/sim/game.ts" ]]; then
   echo "game already at $DEST ($(git -C "$DEST" rev-parse --short=7 HEAD 2>/dev/null || echo 'not a git folder'))"
   exit 0
 fi

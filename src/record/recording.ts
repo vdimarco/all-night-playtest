@@ -1,5 +1,6 @@
 import type { PlayerInput } from "../game/types.ts";
-import type { StyleSettings } from "../players/settings.ts";
+import { type StyleSettings, validateSettings } from "../players/settings.ts";
+import { COMMIT_RE } from "../safety/programs.ts";
 
 export const FORMAT_VERSION = 1;
 
@@ -104,15 +105,24 @@ function isRun(r: unknown): r is InputRun {
   return Number.isInteger(n) && (n as number) > 0 && axis(t) && axis(s) && flags.every((f) => f === 0 || f === 1);
 }
 
-/** Check a parsed file is a recording this version can play. Throws with the reason when not. */
+/** A style name: lower case words joined by hyphens. */
+const STYLE_NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
+
+/**
+ * Check a parsed file is a recording this version can play. Throws with the reason when not.
+ * Every field is checked, so what is printed from a recording is never raw file content.
+ */
 export function parseRecording(text: string): Recording {
   const r = JSON.parse(text) as Partial<Recording>;
   if (r.format !== FORMAT_VERSION) throw new Error(`recording format ${String(r.format)} is not ${FORMAT_VERSION}`);
   for (const k of ["seed", "night", "jobIndex", "dt", "steps"] as const) {
     if (typeof r[k] !== "number" || !Number.isFinite(r[k])) throw new Error(`recording field ${k} is missing or not a number`);
   }
-  if (typeof r.gameCommit !== "string") throw new Error("recording field gameCommit is missing");
-  if (!r.style || typeof r.style.name !== "string") throw new Error("recording field style is missing");
+  if (typeof r.gameCommit !== "string" || !(r.gameCommit === "unknown" || COMMIT_RE.test(r.gameCommit))) {
+    throw new Error("recording field gameCommit is missing or not a commit");
+  }
+  if (!r.style || typeof r.style.name !== "string" || !STYLE_NAME_RE.test(r.style.name)) throw new Error("recording field style is missing or badly named");
+  if (validateSettings(r.style.settings).length) throw new Error("recording style settings do not match the schema");
   if (!Array.isArray(r.inputs) || !r.inputs.every(isRun)) throw new Error("recording inputs are not valid runs");
   const total = r.inputs.reduce((sum, run) => sum + run[0], 0);
   if (total !== r.steps) throw new Error(`recording has ${total} input steps but says ${r.steps}`);

@@ -1,0 +1,23 @@
+{
+  "runDir": "night",
+  "game": { "dir": "night/game", "baseCommit": "1df3b88" },
+  "fixer": {
+    "program": "tirion",
+    "args": [],
+    "model": "claude-opus-5-5",
+    "runsPerNight": 25,
+    "minutesPerRun": 15,
+    "attemptsPerBug": 2,
+    "retryWaitSeconds": 600
+  },
+  "players": {
+    "workers": 4,
+    "batch": 32,
+    "firstSeed": 1,
+    "nights": [1, 4, 8],
+    "styles": ["careful", "clumsy", "on-foot", "random"],
+    "maxNights": null
+  },
+  "shrink": { "maxReplays": 3000, "maxSeconds": 300 },
+  "bugPollSeconds": 10
+}

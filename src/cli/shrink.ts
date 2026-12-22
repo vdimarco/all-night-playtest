@@ -5,6 +5,7 @@ import { parseRecording } from "../record/recording.ts";
 import { replay } from "../run/night.ts";
 import { matches } from "../run/search.ts";
 import { DEFAULT_SHRINK_LIMITS, shrink } from "../shrink/shrink.ts";
+import { projectPath } from "../safety/paths.ts";
 import { parseInteger, runMain } from "./args.ts";
 import { findingLine } from "./format.ts";
 
@@ -22,15 +23,15 @@ async function main() {
   });
   const file = positionals[0];
   if (values.help || !file || !values.game || !values.out) throw new Error(USAGE);
-  const rec = parseRecording(await readFile(file, "utf8"));
+  const rec = parseRecording(await readFile(projectPath(file, "recording"), "utf8"));
   const game = await loadGame(values.game);
   const want = replay(rec, game).findings.find((f) => matches(values.want, [f]));
-  if (!want) throw new Error(`${file} gives no finding matching ${values.want ?? "anything"}`);
+  if (!want) throw new Error("the recording gives no matching finding");
   const r = shrink(rec, want, (x) => replay(x, game).findings, {
     maxReplays: parseInteger("max-replays", values["max-replays"], DEFAULT_SHRINK_LIMITS.maxReplays),
     maxSeconds: parseInteger("max-seconds", values["max-seconds"], DEFAULT_SHRINK_LIMITS.maxSeconds),
   });
-  await writeFile(values.out, `${JSON.stringify(r.recording)}\n`);
+  await writeFile(projectPath(values.out, "--out"), `${JSON.stringify(r.recording)}\n`);
   console.log(`before: ${findingLine(want)}`);
   console.log(`after:  ${findingLine(r.finding)}`);
   console.log(`steps ${r.stepsBefore} -> ${r.stepsAfter}, runs ${r.runsBefore} -> ${r.runsAfter}, ${r.replays} replays in ${r.seconds.toFixed(1)} s, stopped: ${r.stoppedBy}`);

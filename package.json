@@ -26,7 +26,9 @@
     "replay": "node src/cli/replay.ts",
     "scan": "node src/cli/scan.ts",
     "bugs": "node src/cli/bugs.ts",
-    "shrink": "node src/cli/shrink.ts"
+    "shrink": "node src/cli/shrink.ts",
+    "night": "node src/cli/night.ts",
+    "kill-test": "node src/cli/kill-test.ts"
   },
   "dependencies": {
     "@future-agi/omega-core": "^1.9.0",

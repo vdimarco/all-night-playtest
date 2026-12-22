@@ -5,6 +5,7 @@ import { STYLE_NAMES } from "../players/settings.ts";
 import { appendLog, startHeartbeat } from "../log/runLog.ts";
 import { FINDINGS_FILE, scan } from "../scan/scan.ts";
 import type { ScanResult } from "../scan/types.ts";
+import { projectPath } from "../safety/paths.ts";
 import { parseInteger, parseList, runMain } from "./args.ts";
 
 const USAGE = `usage: npm run scan -- --game DIR --seeds 1-15 --nights 1 [--styles careful,clumsy,on-foot,random]
@@ -30,19 +31,20 @@ async function main() {
   if (values.help || !values.game || !values.seeds || !values.nights) throw new Error(USAGE);
   const styles = values.styles ? values.styles.split(",") : STYLE_NAMES;
   for (const s of styles) if (!STYLE_NAMES.includes(s)) throw new Error(`unknown style ${s}; known: ${STYLE_NAMES.join(", ")}`);
-  const outDir = values["out-dir"];
+  const outDir = values["out-dir"] === undefined ? undefined : projectPath(values["out-dir"], "--out-dir");
+  const log = values.log === undefined ? undefined : projectPath(values.log, "--log");
   if (outDir) {
     await mkdir(outDir, { recursive: true });
     await rm(join(outDir, FINDINGS_FILE), { force: true });
   }
   const workers = parseInteger("workers", values.workers, 4);
   let played = 0;
-  const stopBeat = values.log ? startHeartbeat(values.log, () => ({ nights: played })) : () => {};
+  const stopBeat = log ? startHeartbeat(log, () => ({ nights: played })) : () => {};
   const summary = await scan({
     checkout: values.game, seeds: parseList(values.seeds), nights: parseList(values.nights), styles, workers, onResult: () => played++,
   });
   stopBeat();
-  if (values.log) appendLog(values.log, { step: "scan", result: "done", data: { nights: summary.nights, perRule: summary.perRule } });
+  if (log) appendLog(log, { step: "scan", result: "done", data: { nights: summary.nights, perRule: summary.perRule } });
   for (const r of summary.results) {
     if (!r.findings.length) continue;
     const where = outDir ? ` -> ${await saveRecording(outDir, r)}` : "";

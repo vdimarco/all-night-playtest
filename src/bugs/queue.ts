@@ -137,10 +137,11 @@ export class BugQueue {
     }
   }
 
-  /** Take the next bug to work on, after freeing jobs held by dead processes. */
-  take(): TakenBug | undefined {
+  /** Take the next bug to work on (or the one with this key), after freeing jobs held by dead processes. */
+  take(key?: string): TakenBug | undefined {
     this.reclaim();
-    const got: LeasedWork | undefined = this.queue.lease(this.workerId, { kind: BUG_KIND, fenceFor: () => ({ ...thisHolder() }) });
+    const scope = key === undefined ? {} : { idempotencyKey: key };
+    const got: LeasedWork | undefined = this.queue.lease(this.workerId, { kind: BUG_KIND, ...scope, fenceFor: () => ({ ...thisHolder() }) });
     if (!got) return undefined;
     return { bug: this.numberOf(got.item.idempotencyKey), leaseId: got.leaseId, item: got.item, payload: got.item.payload as unknown as BugPayload };
   }
@@ -153,8 +154,13 @@ export class BugQueue {
     this.queue.complete(leaseId, result ? { result: result as Json } : {});
   }
 
-  fail(leaseId: string, error: string, retryable = true): void {
-    this.queue.fail(leaseId, error, { retryable });
+  fail(leaseId: string, error: string, retryable = true, retryInMs = 0): void {
+    this.queue.fail(leaseId, error, { retryable, ...(retryInMs > 0 ? { retryInMs } : {}) });
+  }
+
+  /** Put the job back without using up one of its attempts; it can be taken again after `retryInMs`. */
+  defer(leaseId: string, reason: string, retryInMs = 0): void {
+    this.queue.defer(leaseId, reason, retryInMs > 0 ? { retryInMs } : {});
   }
 
   close(): void {

@@ -5,6 +5,9 @@ import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { projectPath } from "../safety/paths.ts";
+import { COMMIT_RE, programPath } from "../safety/programs.ts";
+import { byCodeUnit } from "../util/order.ts";
 import type { GameModule } from "./types.ts";
 
 /** The folders of a game checkout that the headless simulation needs. */
@@ -36,7 +39,7 @@ async function listSources(checkout: string): Promise<string[]> {
     const entries = await readdir(join(checkout, dir), { recursive: true });
     for (const e of entries) if (e.endsWith(".ts")) files.push(join(dir, e));
   }
-  return files.sort();
+  return files.sort(byCodeUnit);
 }
 
 /** A hash of every simulation source file, name and content, so a changed checkout gets a new bundle. */
@@ -48,9 +51,12 @@ export async function contentHash(checkout: string): Promise<string> {
   return h.digest("hex").slice(0, 20);
 }
 
+/** The checkout's commit, short; "unknown" when it is not a git folder. Git is started by absolute path. */
 export function gameCommit(checkout: string): string {
   try {
-    return execFileSync("git", ["-C", checkout, "rev-parse", "--short=7", "HEAD"], { encoding: "utf8" }).trim();
+    const dir = projectPath(checkout, "game folder");
+    const out = execFileSync(programPath("git"), ["-C", dir, "rev-parse", "--short=7", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return COMMIT_RE.test(out) ? out : "unknown";
   } catch {
     return "unknown";
   }
@@ -75,7 +81,7 @@ async function bundle(checkout: string, outFile: string): Promise<void> {
 
 /** Bundle (or reuse) a game checkout's simulation and import it. */
 export async function loadGame(checkout: string, cacheDir: string = DEFAULT_CACHE): Promise<LoadedGame> {
-  const dir = resolve(checkout);
+  const dir = projectPath(checkout, "game folder");
   if (!existsSync(join(dir, "src/sim/game.ts"))) throw new Error(`no game checkout at ${dir} (src/sim/game.ts is missing)`);
   const hash = await contentHash(dir);
   await mkdir(cacheDir, { recursive: true });

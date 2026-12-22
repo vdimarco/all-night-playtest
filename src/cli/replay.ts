@@ -3,17 +3,18 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import { loadGame } from "../game/loader.ts";
 import { parseRecording } from "../record/recording.ts";
 import { replay } from "../run/night.ts";
+import { projectPath } from "../safety/paths.ts";
 import { runMain } from "./args.ts";
 import { printFindings } from "./format.ts";
 
-const USAGE = "usage: npm run replay -- FILE --game DIR";
+const USAGE = "usage: npm run replay -- FILE --game DIR [--cache DIR]   (--cache: where the game bundle is kept)";
 
 async function main() {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { game: { type: "string" }, help: { type: "boolean" } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { game: { type: "string" }, cache: { type: "string" }, help: { type: "boolean" } } });
   const file = positionals[0];
   if (values.help || !file || !values.game) throw new Error(USAGE);
-  const rec = parseRecording(await readFile(file, "utf8"));
-  const game = await loadGame(values.game);
+  const rec = parseRecording(await readFile(projectPath(file, "recording"), "utf8"));
+  const game = await loadGame(values.game, values.cache === undefined ? undefined : projectPath(values.cache, "--cache"));
   if (rec.gameCommit !== game.commit) console.log(`note: recorded on game ${rec.gameCommit}, replaying on ${game.commit}`);
   const first = replay(rec, game);
   const second = replay(rec, game);

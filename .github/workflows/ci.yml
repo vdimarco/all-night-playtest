@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      # No lifecycle scripts: esbuild runs from its platform package (@esbuild/linux-x64) without its install script.
+      - run: npm ci --ignore-scripts
       - run: npm run fetch-game
       - run: npm run check

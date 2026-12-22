@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { DEFAULT_CACHE, loadGame } from "../game/loader.ts";
 import { RULE_NAMES, type RuleName } from "../rules/types.ts";
+import { byCodeUnit } from "../util/order.ts";
 import type { ScanResult, ScanTask, WorkerData } from "./types.ts";
 
 /** Written by `npm run scan -- --out-dir`: one line per night with findings, read by `npm run bugs`. */
@@ -11,6 +12,8 @@ export interface ScanOptions {
   seeds: number[];
   nights: number[];
   styles: string[];
+  /** Exactly these nights, instead of every seed, night and style. */
+  tasks?: ScanTask[];
   workers?: number;
   cacheDir?: string;
   /** Called for each night as it finishes. */
@@ -58,7 +61,7 @@ function summarize(results: ScanResult[], wallSeconds: number): ScanSummary {
     endPhases[r.endPhase] = (endPhases[r.endPhase] ?? 0) + 1;
   }
   // Same order whatever order the workers finished in.
-  results.sort((a, b) => a.task.seed - b.task.seed || a.task.night - b.task.night || a.task.style.localeCompare(b.task.style));
+  results.sort((a, b) => a.task.seed - b.task.seed || a.task.night - b.task.night || byCodeUnit(a.task.style, b.task.style));
   return { nights: results.length, wallSeconds, nightsPerSecond: results.length / wallSeconds, perRule, endPhases, results };
 }
 
@@ -66,7 +69,7 @@ function summarize(results: ScanResult[], wallSeconds: number): ScanSummary {
 export async function scan(opts: ScanOptions): Promise<ScanSummary> {
   const cacheDir = opts.cacheDir ?? DEFAULT_CACHE;
   const loaded = await loadGame(opts.checkout, cacheDir); // bundle once, before the workers start
-  const tasks = scanTasks(opts.seeds, opts.nights, opts.styles);
+  const tasks = opts.tasks ? [...opts.tasks] : scanTasks(opts.seeds, opts.nights, opts.styles);
   const count = Math.max(1, Math.min(opts.workers ?? 4, tasks.length));
   const results: ScanResult[] = [];
   const data: WorkerData = { checkout: loaded.checkout, cacheDir };

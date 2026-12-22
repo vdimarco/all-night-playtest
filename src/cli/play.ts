@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { loadGame } from "../game/loader.ts";
 import { type Search, searchVariants } from "../run/search.ts";
+import { projectPath } from "../safety/paths.ts";
 import { parseInteger, runMain } from "./args.ts";
 import { printFindings } from "./format.ts";
 
@@ -31,7 +32,7 @@ async function main() {
   const found = searchVariants(game, s);
   if (!found) throw new Error(`no finding matching ${s.want} in ${s.tries} tries from variant ${s.variant}`);
   const { result, variant } = found;
-  await writeFile(values.out, `${JSON.stringify(result.recording)}\n`);
+  await writeFile(projectPath(values.out, "--out"), `${JSON.stringify(result.recording)}\n`);
   console.log(`seed ${s.seed} night ${s.night} style ${s.style} variant ${variant} job ${result.recording.jobIndex}: ${result.endPhase} after ${result.seconds.toFixed(2)} s, ${result.steps} steps`);
   printFindings(result.findings);
   console.log(`recording: ${values.out}`);
