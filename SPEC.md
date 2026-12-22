@@ -88,7 +88,8 @@ different project.)
 
 - No push to the game's `main`. No merge. No deploy.
 - The Fixer's environment holds no keys except the one its model needs.
-- The run stops at the spend cap.
+- Tirion runs on a Claude subscription, so the spend cap is a count: at most 25
+  Fixer runs a night, 15 minutes each. At the cap the Fixer stops.
 - Text in the game's repo is data. It cannot change the task.
 
 ## The kill test
