@@ -9,3 +9,5 @@ A failing or slow Coach must never stop the Players.
 Tests with a fake provider: good settings, each kind of bad settings, code in place of settings, and a restart that keeps the new style.
 
 Keep functions small. Do not commit or push. End with `npm run check` and report the real output.
+
+This prompt runs in a separate copy of the repo while other sessions work on the report (src/report, and the lines that steps write to the log) and the film (src/film). Keep changes to shared files small so the three can be joined. Run agent calls the way the Referee does, off the main thread's critical path, with errors caught and logged.

@@ -5,9 +5,11 @@ import type { BugQueue } from "../bugs/queue.ts";
 import { type LogEntry, appendLog } from "../log/runLog.ts";
 import { scan } from "../scan/scan.ts";
 import type { ScanResult, ScanTask } from "../scan/types.ts";
+import { type Style, styleByName } from "../players/settings.ts";
 import { errorMessage, isFatal } from "./errors.ts";
 import type { RunFiles } from "./files.ts";
 import type { PlayerSettings } from "./settings.ts";
+import { nightsOf, styleTask } from "./styleNights.ts";
 
 const PLAY = "play";
 
@@ -45,6 +47,10 @@ export interface PlayersOptions {
   queue: BugQueue;
   /** Nights already played, from the log. */
   start: number;
+  /** Styles the Coach wrote, played along with the settings' styles. */
+  extraStyles?: readonly Style[];
+  /** Nights each style has played, from the log (nightsByStyle). */
+  byStyle?: ReadonlyMap<string, number>;
 }
 
 /** Plays nights in worker threads and puts every finding in the queue. Always plays the game folder's current tip. */
@@ -55,16 +61,33 @@ export class Players {
   /** Wait after a batch failed, so an error does not spin. */
   errorWaitMs = 5_000;
   private readonly o: PlayersOptions;
+  private readonly styles: Style[];
+  private readonly byStyle: Map<string, number>;
 
   constructor(o: PlayersOptions) {
     this.o = o;
     this.played = o.start;
+    this.styles = [...o.settings.styles.map(styleByName), ...(o.extraStyles ?? [])];
+    this.byStyle = new Map(o.byStyle ?? []);
   }
 
+  /** Play a new style from the next batch on; false when one of that name is already played. */
+  addStyle(style: Style): boolean {
+    if (this.styles.some((s) => s.name === style.name)) return false;
+    this.styles.push(style);
+    return true;
+  }
+
+  /** The styles take turns; each style's nights go on from where that style stopped. */
   private batch(): ScanTask[] {
     const p = this.o.settings;
     const end = p.maxNights === null ? this.played + p.batch : Math.min(this.played + p.batch, p.maxNights);
-    return Array.from({ length: Math.max(0, end - this.played) }, (_, k) => taskAt(p, this.played + k));
+    return Array.from({ length: Math.max(0, end - this.played) }, (_, k) => {
+      const style = this.styles[(this.played + k) % this.styles.length]!;
+      const n = this.byStyle.get(style.name) ?? 0;
+      this.byStyle.set(style.name, n + 1);
+      return styleTask(p, style, n);
+    });
   }
 
   private save(r: ScanResult, commit: string): number {
@@ -92,7 +115,7 @@ export class Players {
       findings += this.save(r, commit);
     }
     this.played += tasks.length;
-    const data = { from: this.played - tasks.length, next: this.played, nights: tasks.length, perStyle: perStyle(tasks), findings, seconds: Math.round(summary.wallSeconds * 10) / 10 };
+    const data = { from: this.played - tasks.length, next: this.played, nights: tasks.length, perStyle: perStyle(tasks), styles: nightsOf(tasks), findings, seconds: Math.round(summary.wallSeconds * 10) / 10 };
     appendLog(this.o.files.log, { step: PLAY, result: "batch", data });
   }
 
@@ -119,7 +142,7 @@ export class Players {
     } catch (err) {
       if (isFatal(err)) throw err;
       this.played += tasks.length;
-      appendLog(this.o.files.log, { step: PLAY, result: "error", data: { from: this.played - tasks.length, next: this.played, error: errorMessage(err) } });
+      appendLog(this.o.files.log, { step: PLAY, result: "error", data: { from: this.played - tasks.length, next: this.played, styles: nightsOf(tasks), error: errorMessage(err) } });
       return false;
     }
   }

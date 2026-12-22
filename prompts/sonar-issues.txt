@@ -1,0 +1,16 @@
+BUG CRITICAL typescript:S2871 test/fixtures/fake-tirion.ts:47 Provide a compare function that depends on "String.localeCompare", to reliably sort elements alphabetically.
+VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:64 Path Traversal via faulty LLM-supplied CLI arguments
+CODE_SMELL MAJOR typescript:S8786 src/referee/referee.ts:45 Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.
+BUG CRITICAL typescript:S2871 src/referee/referee.ts:54 Provide a compare function that depends on "String.localeCompare", to reliably sort elements alphabetically.
+CODE_SMELL MAJOR typescript:S8786 src/night/fixer.ts:82 Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.
+CODE_SMELL MINOR typescript:S7737 src/killtest/scenario.ts:94 Do not use an object literal as default for parameter `seen`.
+VULNERABILITY MAJOR tssecurity:S8707 src/safety/paths.ts:9 Path Traversal via faulty LLM-supplied CLI arguments
+VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:42 Path Traversal via faulty LLM-supplied CLI arguments
+VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:46 Path Traversal via faulty LLM-supplied CLI arguments
+VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:60 Path Traversal via faulty LLM-supplied CLI arguments
+VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:66 Path Traversal via faulty LLM-supplied CLI arguments
+VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:67 Path Traversal via faulty LLM-supplied CLI arguments
+BUG CRITICAL typescript:S2871 src/bugs/situation.ts:42 Provide a compare function to avoid sorting elements alphabetically.
+VULNERABILITY CRITICAL tssecurity:S8689 src/cli/shrink.ts:37 Sensitive Data Disclosure via logs
+VULNERABILITY CRITICAL tssecurity:S8689 src/cli/replay.ts:18 Sensitive Data Disclosure via logs
+VULNERABILITY CRITICAL tssecurity:S8689 src/cli/replay.ts:23 Sensitive Data Disclosure via logs

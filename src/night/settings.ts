@@ -14,7 +14,19 @@ export interface NightSettings {
   /** Seconds the bug loop waits when there is no job. */
   bugPollSeconds: number;
   crew: CrewSettings;
+  coach: CoachSettings;
 }
+
+/** When the Coach writes a new playing style. */
+export interface CoachSettings {
+  coach: "agent" | "off";
+  /** Nights played with no new bug before the Coach is asked. */
+  afterNights: number;
+  /** Most Coach runs a night. */
+  perNight: number;
+}
+
+export const DEFAULT_COACH: CoachSettings = { coach: "agent", afterNights: 256, perNight: 4 };
 
 /** Which Judge and Referee: the real ones, or the simple ones the kill test's stand-in Fixer needs. */
 export interface CrewSettings {
@@ -139,6 +151,15 @@ function parseCrew(v: unknown): CrewSettings {
   };
 }
 
+function parseCoach(v: unknown): CoachSettings {
+  const o = { ...DEFAULT_COACH, ...(v === undefined ? {} : obj(v, "coach")) } as Obj;
+  return {
+    coach: text(o, "coach", /^(agent|off)$/) as CoachSettings["coach"],
+    afterNights: int(o, "afterNights", 1, 1e6),
+    perNight: int(o, "perNight", 0, 100),
+  };
+}
+
 /** Check a parsed settings object; throws with the first reason it is not valid. */
 export function parseSettings(v: unknown): NightSettings {
   const o = obj(v, "the file");
@@ -152,6 +173,7 @@ export function parseSettings(v: unknown): NightSettings {
     shrink: { maxReplays: int(shrink, "maxReplays", 3, 1e6), maxSeconds: int(shrink, "maxSeconds", 1, 86_400) },
     bugPollSeconds: int(o, "bugPollSeconds", 1, 3600),
     crew: parseCrew(o.crew),
+    coach: parseCoach(o.coach),
   };
 }
 

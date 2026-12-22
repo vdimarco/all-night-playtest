@@ -29,5 +29,6 @@
     "judgeNights": 200,
     "judgeVariations": 50,
     "judgeWorkers": 4
-  }
+  },
+  "coach": { "coach": "agent", "afterNights": 256, "perNight": 4 }
 }

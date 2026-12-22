@@ -106,7 +106,7 @@ function isRun(r: unknown): r is InputRun {
 }
 
 /** A style name: lower case words joined by hyphens. */
-const STYLE_NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
+export const STYLE_NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
 
 /**
  * Check a parsed file is a recording this version can play. Throws with the reason when not.
