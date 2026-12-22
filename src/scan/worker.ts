@@ -18,7 +18,7 @@ async function main() {
       return;
     }
     const meter = data.vitals ? new VitalsMeter() : null;
-    const r = playNight(game, { seed: task.seed, night: task.night, style: styleByName(task.style), ...(meter ? { observe: (f) => meter.observe(f) } : {}) });
+    const r = playNight(game, { seed: task.seed, night: task.night, style: task.settings ? { name: task.style, settings: task.settings } : styleByName(task.style), ...(meter ? { observe: (f) => meter.observe(f) } : {}) });
     const result: ScanResult = {
       task,
       findings: r.findings,

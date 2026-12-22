@@ -2,11 +2,14 @@ import type { Situation } from "../bugs/situation.ts";
 import type { Recording } from "../record/recording.ts";
 import type { Finding } from "../rules/types.ts";
 import type { Vitals } from "../judge/vitals.ts";
+import type { StyleSettings } from "../players/settings.ts";
 
 export interface ScanTask {
   seed: number;
   night: number;
   style: string;
+  /** The style's settings, for a style the worker cannot look up by name (one the Coach wrote). */
+  settings?: StyleSettings;
 }
 
 export interface ScanResult {
