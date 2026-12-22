@@ -6,7 +6,7 @@ import { type Style, assertSettings, isTrying } from "../players/settings.ts";
 import { FORMAT_VERSION, InputRecorder, type Recording, expandInputs, normalizeInput } from "../record/recording.ts";
 import { type Finding, RuleBook, allRules } from "../rules/index.ts";
 import { LIMITS } from "../rules/limits.ts";
-import { FrameBuilder } from "../world/frame.ts";
+import { type Frame, FrameBuilder } from "../world/frame.ts";
 import { type StateHash, hashFrame } from "../world/hash.ts";
 
 export interface RunResult {
@@ -40,7 +40,14 @@ function newGame(g: LoadedGame, seed: number, night: number): GameLike {
 }
 
 /** The steps of one run: input, step, empty events, frame, rules, hash. */
-function simulate(g: LoadedGame, game: GameLike, dt: number, trying: boolean, next: (game: GameLike) => PlayerInput | null): RunResult {
+function simulate(
+  g: LoadedGame,
+  game: GameLike,
+  dt: number,
+  trying: boolean,
+  next: (game: GameLike) => PlayerInput | null,
+  observe?: (frame: Frame) => void,
+): RunResult {
   const frames = new FrameBuilder(g.module);
   const rules = new RuleBook(allRules(trying));
   const hashes: StateHash[] = [];
@@ -55,6 +62,7 @@ function simulate(g: LoadedGame, game: GameLike, dt: number, trying: boolean, ne
     step++;
     frame = frames.build(game, step, dt);
     rules.check(frame);
+    observe?.(frame);
     if (step % LIMITS.hashEverySteps === 0) hashes.push(hashFrame(frame));
   }
   if (step % LIMITS.hashEverySteps !== 0) hashes.push(hashFrame(frame));
@@ -92,8 +100,11 @@ export function playNight(g: LoadedGame, opts: PlayOptions): PlayResult {
   return { ...result, recording };
 }
 
-/** Play the saved inputs again on a checkout. Rule 7: same inputs, same hashes and findings. */
-export function replay(rec: Recording, g: LoadedGame): RunResult {
+/**
+ * Play the saved inputs again on a checkout. Rule 7: same inputs, same hashes and findings.
+ * `observe` sees each frame after the rules did; it must not change it.
+ */
+export function replay(rec: Recording, g: LoadedGame, observe?: (frame: Frame) => void): RunResult {
   const game = newGame(g, rec.seed, rec.night);
   const job = game.jobs[rec.jobIndex];
   if (!job) throw new Error(`night ${rec.night} on seed ${rec.seed} has no job ${rec.jobIndex}`);
@@ -102,5 +113,5 @@ export function replay(rec: Recording, g: LoadedGame): RunResult {
   return simulate(g, game, rec.dt, isTrying(rec.style.settings), () => {
     const n = inputs.next();
     return n.done ? null : n.value;
-  });
+  }, observe);
 }

@@ -3,6 +3,9 @@ import { DEFAULT_CACHE, loadGame } from "../game/loader.ts";
 import { RULE_NAMES, type RuleName } from "../rules/types.ts";
 import type { ScanResult, ScanTask, WorkerData } from "./types.ts";
 
+/** Written by `npm run scan -- --out-dir`: one line per night with findings, read by `npm run bugs`. */
+export const FINDINGS_FILE = "findings.jsonl";
+
 export interface ScanOptions {
   checkout: string;
   seeds: number[];

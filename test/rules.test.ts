@@ -18,7 +18,7 @@ function body(over: Partial<Body> = {}): Body {
 }
 
 function frame(step: number, bodies: Body[], over: Partial<Frame> = {}): Frame {
-  return { step, time: step * dt, dt, phase: "escape", over: false, bodies, buildings: [wall], heat: 1, budget: 4, timers: { time: step * dt }, ...over };
+  return { step, time: step * dt, dt, phase: "escape", over: false, bodies, buildings: [wall], map: { alleys: [], roadblocks: [], blockSize: 44, roadWidth: 14 }, heat: 1, budget: 4, timers: { time: step * dt }, ...over };
 }
 
 /** Feed frames built from `at(step)` for steps 1..n, then finish. */

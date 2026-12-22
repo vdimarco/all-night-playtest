@@ -17,6 +17,14 @@ export interface Body {
   traffic?: { braking: boolean; stunned: number };
 }
 
+/** The fixed layout around the bodies: what kind of spot a position is. */
+export interface MapView {
+  alleys: readonly Rect[];
+  roadblocks: readonly Rect[];
+  blockSize: number;
+  roadWidth: number;
+}
+
 /** The state of one step, copied out of the game so the rules never touch it. */
 export interface Frame {
   step: number;
@@ -26,6 +34,7 @@ export interface Frame {
   over: boolean;
   bodies: Body[];
   buildings: readonly Rect[];
+  map: MapView;
   heat: number;
   budget: number;
   timers: Record<string, number>;
@@ -88,6 +97,12 @@ export class FrameBuilder {
       over: g.over,
       bodies,
       buildings: g.city.buildings.map((b) => b.rect),
+      map: {
+        alleys: g.city.blocks.flatMap((b) => (b.alley ? [b.alley] : [])),
+        roadblocks: g.roadblocks.map((r) => r.rect),
+        blockSize: g.city.blockSize,
+        roadWidth: g.city.roadWidth,
+      },
       heat: g.heat,
       budget: g.budget,
       timers: { time: g.time, robTimer: g.robTimer, bustTimer: g.bustTimer, unseenFor: g.unseenFor, spottedFor: g.spottedFor, witnessFor: g.witnessFor },

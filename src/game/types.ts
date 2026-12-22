@@ -86,6 +86,7 @@ export interface ParkedCar {
 
 export interface Roadblock {
   node: { i: number; j: number };
+  rect: Rect;
 }
 
 export interface GameLike {

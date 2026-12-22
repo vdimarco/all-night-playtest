@@ -67,6 +67,36 @@ export function* expandInputs(runs: readonly InputRun[]): Generator<Required<Pla
   }
 }
 
+/** Join neighbouring runs that hold the same input. */
+export function mergeRuns(runs: readonly InputRun[]): InputRun[] {
+  const out: InputRun[] = [];
+  for (const run of runs) {
+    const last = out[out.length - 1];
+    if (last && last.slice(1).every((v, k) => v === run[k + 1])) last[0] += run[0];
+    else out.push([...run]);
+  }
+  return out;
+}
+
+/** The same recording with new inputs; the step count follows them. */
+export function withInputs(rec: Recording, runs: readonly InputRun[]): Recording {
+  const inputs = mergeRuns(runs.filter((r) => r[0] > 0));
+  return { ...rec, inputs, steps: inputs.reduce((sum, r) => sum + r[0], 0) };
+}
+
+/** The first `steps` steps of a recording. */
+export function truncate(rec: Recording, steps: number): Recording {
+  const runs: InputRun[] = [];
+  let left = steps;
+  for (const run of rec.inputs) {
+    if (left <= 0) break;
+    const n = Math.min(run[0], left);
+    runs.push([n, run[1], run[2], run[3], run[4], run[5]]);
+    left -= n;
+  }
+  return withInputs(rec, runs);
+}
+
 function isRun(r: unknown): r is InputRun {
   if (!Array.isArray(r) || r.length !== 6) return false;
   const [n, t, s, ...flags] = r as unknown[];

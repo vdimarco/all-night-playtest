@@ -1,4 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
+import { situate } from "../bugs/situate.ts";
 import { loadGame } from "../game/loader.ts";
 import { styleByName } from "../players/settings.ts";
 import { playNight } from "../run/night.ts";
@@ -19,6 +20,7 @@ async function main() {
     const result: ScanResult = {
       task,
       findings: r.findings,
+      situations: situate(r.recording, game, r.findings),
       endPhase: r.endPhase,
       seconds: r.seconds,
       recording: r.findings.length ? r.recording : null,
