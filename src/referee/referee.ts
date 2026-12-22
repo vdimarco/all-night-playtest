@@ -3,6 +3,7 @@ import { type Referee, type RefereeAnswer, type RefereeInput, RefereeUnavailable
 import { agentErrorText } from "./claudeProvider.ts";
 import { oneLine } from "../night/fixer.ts";
 import { RULE_TEXT } from "../night/prompt.ts";
+import { unfenced } from "../util/text.ts";
 
 export const VERDICTS: readonly Verdict[] = ["bug", "intended", "needs V"];
 export const MAX_REASON = 200;
@@ -43,7 +44,7 @@ export function refereePrompt(i: RefereeInput): string {
 
 /** The answer, when it is exactly the schema: one JSON object (a code fence round it is allowed). */
 export function parseAnswer(text: string): RefereeAnswer | null {
-  const body = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, "$1");
+  const body = unfenced(text);
   let v: unknown;
   try {
     v = JSON.parse(body);
@@ -52,7 +53,8 @@ export function parseAnswer(text: string): RefereeAnswer | null {
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
-  if (Object.keys(o).sort().join() !== "reason,verdict") return null;
+  const keys = Object.keys(o);
+  if (keys.length !== 2 || !keys.includes("reason") || !keys.includes("verdict")) return null;
   if (!VERDICTS.includes(o.verdict as Verdict) || typeof o.reason !== "string") return null;
   const reason = oneLine(o.reason);
   if (!reason || o.reason.length > MAX_REASON) return null;

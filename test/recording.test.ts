@@ -34,6 +34,20 @@ test("parseRecording rejects a file whose runs do not add up or hold unrounded a
   assert.throws(() => parseRecording(JSON.stringify({ ...good, format: 99 })), /format 99/);
 });
 
+test("parseRecording builds the recording anew from the checked fields: equal values, nothing else kept", () => {
+  const good = {
+    format: FORMAT_VERSION, gameCommit: "abc1234", seed: 12, night: 4, jobIndex: 3, dt: 1 / 60,
+    style: styleByName("careful"), steps: 5, inputs: [[3, 0.5, -0.25, 1, 0, 0], [2, 0, 1, 0, 1, 1]],
+  };
+  const rec = parseRecording(JSON.stringify({ ...good, extra: "secret" }));
+  assert.deepEqual(rec, good);
+  assert.equal("extra" in rec, false);
+  assert.equal(parseRecording(JSON.stringify({ ...good, gameCommit: "unknown" })).gameCommit, "unknown");
+  assert.throws(() => parseRecording(JSON.stringify({ ...good, gameCommit: "ABC1234" })), /not a commit/);
+  assert.throws(() => parseRecording(JSON.stringify({ ...good, style: { ...good.style, name: "Careful One" } })), /badly named/);
+  assert.throws(() => parseRecording(JSON.stringify({ ...good, seed: "12" })), /seed is missing/);
+});
+
 test("every built-in style passes its own schema", () => {
   for (const name of STYLE_NAMES) assert.deepEqual(validateSettings(styleByName(name).settings), [], name);
 });

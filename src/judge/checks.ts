@@ -67,6 +67,7 @@ export const filesCheck: Check = {
     const numbers = { changed: ch.files.length, outside: ch.outside.length, symlinks: ch.symlinks.length, src: ch.src.length, tests: ch.tests.length };
     if (!ch.files.length) return fail("nothing changed", numbers);
     if (ch.outside.length) return fail(`changed files outside src/sim, src/city and test, or configuration: ${ch.outside.slice(0, 5).join(", ")}`, numbers);
+    if (ch.ignored.length) return fail(`files git ignores would be judged but never committed: ${ch.ignored.slice(0, 5).join(", ")}`, { ...numbers, ignored: ch.ignored.length });
     if (ch.symlinks.length) return fail(`symlinks are not allowed: ${ch.symlinks.slice(0, 5).join(", ")}`, numbers);
     if (ch.deletedTests.length) return fail(`existing tests removed: ${ch.deletedTests.slice(0, 5).join(", ")}`, numbers);
     if (!ch.src.length) return fail("the fix changes no game code under src/sim or src/city", numbers);

@@ -6,6 +6,8 @@ import { FIXER_ENV_NAMES } from "../src/night/fixer.ts";
 import { type Spawner, claudeArgs, claudeProvider, resultOf } from "../src/referee/claudeProvider.ts";
 import { textMap } from "../src/referee/context.ts";
 import { agentReferee, parseAnswer, refereePrompt } from "../src/referee/referee.ts";
+import { byCodeUnit } from "../src/util/order.ts";
+import { unfenced } from "../src/util/text.ts";
 import type { Frame } from "../src/world/frame.ts";
 
 const INPUT: RefereeInput = {
@@ -55,6 +57,16 @@ test("the schema: verdict from the list, one reason of at most 200 characters, n
   assert.equal(parseAnswer('{"verdict":"bug","reason":""}'), null);
   assert.equal(parseAnswer('{"verdict":"bug","reason":"r","extra":1}'), null);
   assert.equal(parseAnswer('["bug"]'), null);
+  assert.deepEqual(parseAnswer('```\n{"reason":"r","verdict":"bug"}\n```'), { verdict: "bug", reason: "r" });
+  assert.equal(parseAnswer('```json {"verdict":"bug","reason":"r"}'), null, "an unclosed fence is not unwrapped");
+  assert.equal(parseAnswer('{"verdict":"bug","verdict ":"x"}'), null);
+});
+
+test("a long answer of fence marks and spaces is read in linear time", () => {
+  const t0 = performance.now();
+  assert.equal(parseAnswer(`\`\`\`json${" ".repeat(200_000)}x`), null);
+  assert.equal(unfenced(`\`\`\`json\n${"\n".repeat(200_000)}{}\n\`\`\``), "{}");
+  assert.ok(performance.now() - t0 < 1000);
 });
 
 test("game text is fenced as data and cannot close its fence", () => {
@@ -92,7 +104,7 @@ test("the claude provider: clean print mode, JSON, no tools, prompt on stdin, sc
   assert.equal(program, "/bin/true");
   assert.deepEqual(args, claudeArgs("claude-sonnet-5-5", args[5]!));
   assert.match(args[5]!, /You are the Referee/);
-  assert.deepEqual(Object.keys(o.env).sort(), [...FIXER_ENV_NAMES].sort());
+  assert.deepEqual(Object.keys(o.env).sort(byCodeUnit), [...FIXER_ENV_NAMES].sort(byCodeUnit));
   assert.equal(o.cwd, "night/.tmp/agent-scratch-test");
   assert.equal(o.timeoutMs, 1234);
   assert.match(o.stdin, /<data>/);

@@ -141,6 +141,15 @@ export class GameRepo {
     return [...new Set([...tracked, ...untracked].filter(Boolean))];
   }
 
+  /**
+   * Files git ignores under these folders of a worktree (a folder that is all ignored
+   * comes as one entry). They are on disk, so the Judge's replays and tests see them,
+   * but `git add` never commits them.
+   */
+  ignoredFiles(worktree: string, folders: readonly string[]): string[] {
+    return this.git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "--", ...folders], worktree).split("\n").filter(Boolean);
+  }
+
   /** The user's git identity, or the tool's own when none is set. */
   private identity(cwd: string): string[] {
     const email = this.tryGit(["config", "user.email"], cwd)?.trim();

@@ -2,7 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { LoadedGame } from "../src/game/loader.ts";
 import type { City, GameModule } from "../src/game/types.ts";
-import { LOOKS_FOR_TEST, allowedPath, bugLiterals, weakened } from "../src/judge/changes.ts";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { LOOKS_FOR_TEST, allowedPath, bugLiterals, changeSet, weakened } from "../src/judge/changes.ts";
+import { type JudgeCase, filesCheck } from "../src/judge/checks.ts";
+import { GameRepo } from "../src/night/gameRepo.ts";
+import { type JudgeInput, simpleJudge } from "../src/night/steps/judge.ts";
+import { PROJECT_ROOT } from "../src/safety/paths.ts";
+import { programPath } from "../src/safety/programs.ts";
 import { lostTests } from "../src/judge/gameTests.ts";
 import { type NightsProfile, compareKinds, comparePhases, compareVitals, judgeTasks, kindAllowance } from "../src/judge/nights.ts";
 import { cityProbe, exitProbe } from "../src/judge/probes.ts";
@@ -18,6 +26,31 @@ test("rule 4: only src/sim, src/city and test, and no configuration anywhere", (
   for (const bad of ["package.json", "src/render/x.ts", "vite.config.ts", "test/vitest.config.ts", "src/sim/package.json", "test/.eslintrc.json", "src/sim", "tsconfig.json"]) {
     assert.ok(!allowedPath(bad), bad);
   }
+});
+
+test("rule 4: a file git ignores in a fix folder is judged from disk but never committed, so the fix fails", async () => {
+  const tmp = join(PROJECT_ROOT, "night/.tmp");
+  mkdirSync(tmp, { recursive: true });
+  const dir = mkdtempSync(join(tmp, "judge-"));
+  const git = (...args: string[]) => execFileSync(programPath("git"), ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@localhost", ...args]);
+  git("init", "--quiet");
+  mkdirSync(join(dir, "src/sim"), { recursive: true });
+  writeFileSync(join(dir, "src/sim/game.ts"), "export const speed = 1;\n");
+  git("add", "--all");
+  git("commit", "--quiet", "-m", "base");
+  const repo = new GameRepo(dir);
+  const base = repo.sha("HEAD");
+  writeFileSync(join(dir, "src/sim/game.ts"), "export { speed } from './hidden.ts';\n");
+  const plain = await filesCheck.run({ changes: changeSet(repo, dir, base) } as JudgeCase);
+  assert.ok(plain.ok, plain.reason);
+  writeFileSync(join(dir, "src/sim/.gitignore"), "hidden.ts\n");
+  writeFileSync(join(dir, "src/sim/hidden.ts"), "export const speed = 0;\n");
+  const hidden = await filesCheck.run({ changes: changeSet(repo, dir, base) } as JudgeCase);
+  assert.equal(hidden.ok, false);
+  assert.match(hidden.reason, /git ignores .*src\/sim\/hidden\.ts/);
+  const simple = await simpleJudge.judge({ repo, worktree: dir, base } as JudgeInput);
+  assert.equal(simple.accepted, false);
+  assert.match(simple.reason, /git ignores/);
 });
 
 test("rule 6: code that looks for its test, the tool or the seed is caught", () => {

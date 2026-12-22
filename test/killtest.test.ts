@@ -7,6 +7,7 @@ import {
   FINAL_RESULTS, SOURCE_GAME, commitsFor, entriesOf, makeScratch, nightBranch, startNight, stopChild, waitForLog, worktreesLeft,
 } from "../src/killtest/scenario.ts";
 import { FIXER_ENV_NAMES } from "../src/night/fixer.ts";
+import { byCodeUnit } from "../src/util/order.ts";
 
 const noGame = !existsSync(join(SOURCE_GAME, "src/sim/game.ts"));
 const quiet = () => {};
@@ -16,7 +17,7 @@ test("kill -9 during fix: the same command continues at fix, commits once, and t
   for (const [check, pass] of Object.entries(r.checks)) assert.ok(pass, check);
   assert.equal(r.commits, 1);
   assert.ok(r.fixerEnv.length >= 2, "the stand-in ran before and after the kill");
-  for (const env of r.fixerEnv) assert.deepEqual(env, [...FIXER_ENV_NAMES].sort(), "only the listed variables reach the Fixer");
+  for (const env of r.fixerEnv) assert.deepEqual(env, [...FIXER_ENV_NAMES].sort(byCodeUnit), "only the listed variables reach the Fixer");
 });
 
 test("exit 75 once: logged, the bug goes back without using an attempt, then the next try fixes it", { skip: noGame, timeout: 300_000 }, async () => {

@@ -9,7 +9,11 @@ import { FIXER_ENV_NAMES, changedLine, parseResultJson, runFixer, tirionArgs } f
 import { takeLock } from "../src/night/lock.ts";
 import { pickJob } from "../src/night/order.ts";
 import { parseSettings } from "../src/night/settings.ts";
-import { fixerRunsTonight, judgedAttempts, openNight } from "../src/night/tally.ts";
+import { fixerRunsTonight, judgedAttempts, openNight, verdictOfLastRun } from "../src/night/tally.ts";
+import { appendLog, readLog } from "../src/log/runLog.ts";
+import { type BugState, readState, saveState } from "../src/night/bugState.ts";
+import { type NightContext, judgeStep } from "../src/night/bugSteps.ts";
+import { runFiles } from "../src/night/files.ts";
 import { PROJECT_ROOT, projectPath } from "../src/safety/paths.ts";
 import { checkCommit } from "../src/safety/programs.ts";
 import { byCodeUnit } from "../src/util/order.ts";
@@ -30,6 +34,13 @@ test("project paths: inside is resolved, outside and symlink escapes are refused
   symlinkSync(tmpdir(), join(dir, "out"));
   assert.throws(() => projectPath(join(dir, "out/secret")), /outside the project/);
   assert.throws(() => projectPath(""), /not a usable path/);
+  // Parts that exist come as their folder lists them; a missing part must be a plain name.
+  mkdirSync(join(dir, "has space"));
+  assert.equal(projectPath(join(dir, "has space")), join(dir, "has space"));
+  assert.equal(projectPath(join(dir, "has space/../new.json")), join(dir, "new.json"));
+  assert.throws(() => projectPath(join(dir, "new space/x.json")), /cannot be resolved/);
+  symlinkSync(join(dir, "gone"), join(dir, "dangling"));
+  assert.throws(() => projectPath(join(dir, "dangling/x.json")), /cannot be resolved/);
 });
 
 test("checked values and locale-free order", () => {
@@ -53,6 +64,8 @@ test("only checked fields of the result JSON are kept", () => {
   assert.equal(parseResultJson("not json").sessionId, null);
   assert.equal(parseResultJson(JSON.stringify({ session_id: "../../etc" })).sessionId, null);
   assert.equal(changedLine(""), "no description");
+  assert.equal(changedLine("Fixed.\nCHANGED:   src/sim/game.ts: clamp  \nmore"), "src/sim/game.ts: clamp");
+  assert.equal(changedLine("Fixed.\nCHANGED:   "), "Fixed.", "an empty CHANGED line falls back to the first line");
 });
 
 function fixerSetup(script: string[]) {
@@ -81,7 +94,7 @@ test("the Fixer runs through Omega with only the listed variables: a fake secret
     delete process.env.ANP_FAKE_SECRET;
   }
   const seen = JSON.parse(readFileSync(f.envFile, "utf8").trim()) as { env: string[]; promptHasRule: boolean };
-  assert.deepEqual(seen.env, [...FIXER_ENV_NAMES].sort());
+  assert.deepEqual(seen.env, [...FIXER_ENV_NAMES].sort(byCodeUnit));
   assert.ok(seen.promptHasRule);
   assert.equal(readFileSync(join(f.worktree, "a.txt"), "utf8"), "y\n");
 });
@@ -109,6 +122,26 @@ test("Fixer runs are counted from the log: a killed run and an exit-75 run both 
   assert.equal(fixerRunsTonight(log, night), 3);
   assert.equal(judgedAttempts(log, "B001"), 1);
   assert.equal(openNight(log, new Date("2026-12-22T10:00:00.000Z")), null, "a night past its end is not continued");
+});
+
+test("a kill after the Judge's line and before the checkpoint: the rerun uses that verdict, so one attempt counts once", async () => {
+  const files = runFiles(scratch());
+  saveState(files, { bug: "B001", key: "k", payload: {} as BugState["payload"] });
+  appendLog(files.log, { step: "fix", result: "start", bug: "B001", data: { run: "B001-r1" } });
+  appendLog(files.log, { step: "fix", result: "done", bug: "B001", data: { run: "B001-r1" } });
+  appendLog(files.log, { step: "judge", result: "rejected", bug: "B001", data: { reason: "replay: still breaks" } });
+  let judged = 0;
+  const judge = { judge: async () => { judged++; throw new Error("judged twice"); } };
+  const ctx = { files, settings: { fixer: { attemptsPerBug: 2 } }, judge } as unknown as NightContext;
+  const out = await judgeStep(ctx, "B001");
+  assert.deepEqual([out.next, out.reason, judged], ["again", "replay: still breaks", 0]);
+  const entries = readLog(files.log).entries;
+  assert.equal(judgedAttempts(entries, "B001"), 1);
+  assert.equal(readState(files, "B001")?.outcome, undefined, "one attempt is left");
+  // A new Fixer run is judged anew; another bug's verdict is not this one's.
+  assert.equal(verdictOfLastRun([...entries, entry("fix", "start", { bug: "B001" })], "B001"), null);
+  assert.equal(verdictOfLastRun([...entries, entry("judge", "accepted", { bug: "B002" })], "B001")?.accepted, false);
+  assert.deepEqual(verdictOfLastRun([entry("fix", "start", { bug: "B003" }), entry("judge", "accepted", { bug: "B003", data: { reason: "ok" } })], "B003"), { accepted: true, reason: "ok" });
 });
 
 test("job order: unfinished first, then most findings; no third run for a rule while another has had none", () => {

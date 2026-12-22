@@ -91,7 +91,8 @@ export function startNight(s: Scratch, env: NodeJS.ProcessEnv = process.env): Ch
 export const entriesOf = (s: Scratch): LogEntry[] => readLog(s.log).entries;
 
 /** Wait until a log entry matches, showing each new line. */
-export async function waitForLog(s: Scratch, want: (e: LogEntry) => boolean, timeoutMs: number, show: (e: LogEntry) => void, seen = { n: 0 }): Promise<LogEntry> {
+export async function waitForLog(s: Scratch, want: (e: LogEntry) => boolean, timeoutMs: number, show: (e: LogEntry) => void, shown?: { n: number }): Promise<LogEntry> {
+  const seen = shown ?? { n: 0 };
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     const entries = entriesOf(s);

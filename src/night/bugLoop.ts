@@ -175,13 +175,20 @@ export class BugLoop {
     return { unavailableMs: waitMs };
   }
 
-  /** Complete the job. A bug whose commit exists is completed even after its lease ran out. */
+  /**
+   * Log the outcome, then complete the job. The line goes first: a kill in between
+   * leaves the job open, and the next turn finds the line and only completes it. A
+   * job done with no outcome line would show as open in the report. A bug whose
+   * commit exists is completed even after its lease ran out.
+   */
   private finish(t: TakenBug, lease: HeldLease): Turn {
     const s = mustState(this.ctx.files, t.bug);
     const outcome = s.outcome ?? "rejected";
-    const done = lease.settle((id) => this.queue.complete(id, { outcome, ...(s.commit ? { commit: s.commit } : {}) }));
     const removed = this.removeWorktrees(t.bug);
-    this.log("bug", outcome, t.bug, { ...(s.commit ? { commit: s.commit } : {}), worktreesRemoved: removed, ...(done ? {} : { queue: "held by another process" }) });
+    const logged = readLog(this.ctx.files.log).entries.some((e) => e.step === "bug" && e.bug === t.bug && e.result === outcome);
+    if (!logged) this.log("bug", outcome, t.bug, { ...(s.commit ? { commit: s.commit } : {}), worktreesRemoved: removed });
+    const done = lease.settle((id) => this.queue.complete(id, { outcome, ...(s.commit ? { commit: s.commit } : {}) }));
+    if (!done) this.log("lease", "not-completed", t.bug, { queue: "held by another process" });
     return "worked";
   }
 

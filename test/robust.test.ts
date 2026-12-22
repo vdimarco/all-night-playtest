@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Example, better } from "../src/bugs/examples.ts";
-import { BugQueue, type Found } from "../src/bugs/queue.ts";
+import { type BugPayload, BugQueue, type Found } from "../src/bugs/queue.ts";
 import { compute } from "../src/compute/pool.ts";
-import { readLog, startHeartbeat } from "../src/log/runLog.ts";
+import { appendLog, readLog, startHeartbeat } from "../src/log/runLog.ts";
+import { saveState } from "../src/night/bugState.ts";
 import { BugLoop } from "../src/night/bugLoop.ts";
 import type { NightContext } from "../src/night/bugSteps.ts";
 import { runFiles } from "../src/night/files.ts";
@@ -161,6 +162,44 @@ test("4: an error in one bug is logged with its message; after two the bug is pu
   assert.deepEqual(lines.map((e) => e.result), ["begin", "error", "begin", "error", "set-aside"]);
   assert.match(String(lines[1]!.data?.error), /replay worker died \(1\)/);
   s.queue.close();
+});
+
+test("3: the outcome line is written before the job is done; a kill in between completes the job later with one line", async () => {
+  const s = loopSetup();
+  const job = s.queue.jobs()[0]!;
+  const bug = s.queue.numberOf(job.idempotencyKey);
+  saveState(s.files, { bug, key: job.idempotencyKey, payload: job.payload as unknown as BugPayload, outcome: "committed", commit: "abc1234" });
+  const flows = { unfinished: async () => false, nextStep: async () => null, run: async () => ({ status: "succeeded", steps: [] }) } as unknown as BugWorkflows;
+  const ctx = { ...s.ctx, repo: { worktreesUnder: () => [] } } as unknown as NightContext;
+  const outcomeLines = () => readLog(s.files.log).entries.filter((e) => e.step === "bug" && e.bug === bug && e.result === "committed");
+  const complete = s.queue.complete.bind(s.queue);
+  let linesWhenDone = -1;
+  s.queue.complete = (...a: Parameters<typeof complete>) => {
+    linesWhenDone = outcomeLines().length;
+    complete(...a);
+  };
+  // The night before was killed after the outcome line and before the queue said done.
+  appendLog(s.files.log, { step: "bug", result: "committed", bug, data: { commit: "abc1234" } });
+  await new BugLoop(ctx, s.queue, flows).run(Date.now() + 30_000, new AbortController().signal, () => true);
+  assert.equal(linesWhenDone, 1, "the line is there when the job is completed");
+  assert.equal(outcomeLines().length, 1, "and it is not written twice");
+  assert.equal(s.queue.stateOf(job.idempotencyKey), "done");
+
+  // A first finish: the line goes in before the queue says done.
+  const t = loopSetup();
+  const tjob = t.queue.jobs()[0]!;
+  const tbug = t.queue.numberOf(tjob.idempotencyKey);
+  saveState(t.files, { bug: tbug, key: tjob.idempotencyKey, payload: tjob.payload as unknown as BugPayload, outcome: "not-a-bug" });
+  const tcomplete = t.queue.complete.bind(t.queue);
+  let seen = -1;
+  t.queue.complete = (...a: Parameters<typeof tcomplete>) => {
+    seen = readLog(t.files.log).entries.filter((e) => e.step === "bug" && e.result === "not-a-bug").length;
+    tcomplete(...a);
+  };
+  await new BugLoop({ ...ctx, files: t.files } as NightContext, t.queue, flows).run(Date.now() + 30_000, new AbortController().signal, () => true);
+  assert.equal(seen, 1);
+  s.queue.close();
+  t.queue.close();
 });
 
 test("4: a batch of nights that fails is logged and skipped; the Players go on", async () => {

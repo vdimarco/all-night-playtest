@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { threadId } from "node:worker_threads";
 import { build } from "esbuild";
+import { rebuilt } from "../safety/fresh.ts";
 import { projectPath } from "../safety/paths.ts";
 import { COMMIT_RE, programPath } from "../safety/programs.ts";
 import { byCodeUnit } from "../util/order.ts";
@@ -57,7 +58,7 @@ export function gameCommit(checkout: string): string {
   try {
     const dir = projectPath(checkout, "game folder");
     const out = execFileSync(programPath("git"), ["-C", dir, "rev-parse", "--short=7", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    return COMMIT_RE.test(out) ? out : "unknown";
+    return rebuilt(out, COMMIT_RE, "0123456789abcdef") ?? "unknown";
   } catch {
     return "unknown";
   }

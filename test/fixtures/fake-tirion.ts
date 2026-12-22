@@ -8,6 +8,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { isInside, projectPath } from "../../src/safety/paths.ts";
+import { byCodeUnit } from "../../src/util/order.ts";
 
 interface Plan {
   /** What run n does: script[n-1], else the last entry. */
@@ -39,12 +41,30 @@ const expected = { access: "workspace", "shell-sandbox": "required", "prompt-per
 for (const [k, v] of Object.entries(expected)) if (values[k as keyof typeof expected] !== v) fail(`--${k} must be ${v}`);
 if (!values.plan || !values.cd || !values.timeout || !values.prompt?.startsWith("@")) fail("missing --plan, --cd, --timeout or --prompt @FILE");
 
-const plan = JSON.parse(readFileSync(values.plan, "utf8")) as Plan;
-const runNumber = (existsSync(plan.countFile) ? Number(readFileSync(plan.countFile, "utf8")) : 0) + 1;
-writeFileSync(plan.countFile, String(runNumber));
+/** Every path from the arguments or the plan, as the real nightly code takes them: rebuilt, and inside the project. */
+const inProject = (p: string, what: string): string => {
+  try {
+    return projectPath(p, what);
+  } catch (e) {
+    return fail((e as Error).message);
+  }
+};
+
+/** A file the plan names in the worktree, refused when it is outside it. */
+const inWorktree = (cd: string, file: string, what: string): string => {
+  const p = inProject(join(cd, file), what);
+  return isInside(cd, p) ? p : fail(`${what} is outside --cd`);
+};
+
+const plan = JSON.parse(readFileSync(inProject(values.plan, "--plan"), "utf8")) as Plan;
+const cd = inProject(values.cd, "--cd");
+const countFile = inProject(plan.countFile, "countFile");
+const envFile = inProject(plan.envFile, "envFile");
+const runNumber = (existsSync(countFile) ? Number(readFileSync(countFile, "utf8")) : 0) + 1;
+writeFileSync(countFile, String(runNumber));
 const action = plan.script[runNumber - 1] ?? plan.script.at(-1) ?? "fix";
-const prompt = readFileSync(values.prompt.slice(1), "utf8");
-appendFileSync(plan.envFile, `${JSON.stringify({ run: runNumber, env: Object.keys(process.env).sort(), cwd: process.cwd(), promptHasRule: prompt.includes("Rule:"), resume: values.resume ?? null })}\n`);
+const prompt = readFileSync(inProject(values.prompt.slice(1), "--prompt"), "utf8");
+appendFileSync(envFile, `${JSON.stringify({ run: runNumber, env: Object.keys(process.env).sort(byCodeUnit), cwd: process.cwd(), promptHasRule: prompt.includes("Rule:"), resume: values.resume ?? null })}\n`);
 
 function answer(status: string, text: string, code: number, error?: string): never {
   const session = values.resume ?? `fake-${runNumber}`;
@@ -56,13 +76,13 @@ if (action === "75") answer("error", "provider connection lost", 75);
 if (action === "sleep") await new Promise((r) => setTimeout(r, 120_000));
 if (action === "nothing") answer("completed", "I looked and changed nothing.\nCHANGED: nothing", 0);
 
-const file = join(values.cd, plan.edit.file);
+const file = inWorktree(cd, plan.edit.file, "edit.file");
 const src = readFileSync(file, "utf8");
 // A resumed session finds its own edit already there.
 const already = values.resume !== undefined && src.includes(plan.edit.replace);
 if (!already && !src.includes(plan.edit.search)) fail(`search text not in ${plan.edit.file}`);
 if (!already) writeFileSync(file, src.replace(plan.edit.search, plan.edit.replace));
-const testFile = join(values.cd, plan.test.file);
+const testFile = inWorktree(cd, plan.test.file, "test.file");
 mkdirSync(dirname(testFile), { recursive: true });
 writeFileSync(testFile, plan.test.content);
 if (action === "drop") answer("error", "", 1, "provider stream failed: Claude Code stopped before it answered");

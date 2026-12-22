@@ -1,6 +1,7 @@
 import type { Rect, Vec2 } from "../game/types.ts";
 import { overlapDepth } from "../rules/overlap.ts";
 import type { Finding } from "../rules/types.ts";
+import { byCodeUnit } from "../util/order.ts";
 import type { Body, Frame, MapView } from "../world/frame.ts";
 
 /** The kind of thing a finding is about. */
@@ -39,7 +40,7 @@ export function thingOf(who: string): Thing {
 
 /** "police 3 + traffic 7" gives "police+traffic". */
 export function thingsOf(who: string): string {
-  return who.split(" + ").map(thingOf).sort().join("+");
+  return who.split(" + ").map(thingOf).sort(byCodeUnit).join("+");
 }
 
 /** Distance from a point to a rectangle, 0 inside it. */

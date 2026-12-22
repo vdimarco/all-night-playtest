@@ -1,5 +1,6 @@
 import type { PlayerInput } from "../game/types.ts";
 import { type StyleSettings, validateSettings } from "../players/settings.ts";
+import { freshNumber, rebuilt } from "../safety/fresh.ts";
 import { COMMIT_RE } from "../safety/programs.ts";
 
 export const FORMAT_VERSION = 1;
@@ -108,23 +109,39 @@ function isRun(r: unknown): r is InputRun {
 /** A style name: lower case words joined by hyphens. */
 export const STYLE_NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
 
+function numberField(r: Partial<Recording>, k: "seed" | "night" | "jobIndex" | "dt" | "steps"): number {
+  const n = freshNumber(r[k]);
+  if (n === null) throw new Error(`recording field ${k} is missing or not a number`);
+  return n;
+}
+
+function commitField(v: unknown): string {
+  if (v === "unknown") return "unknown";
+  const commit = rebuilt(v, COMMIT_RE, HEX);
+  if (commit === null) throw new Error("recording field gameCommit is missing or not a commit");
+  return commit;
+}
+
+const HEX = "0123456789abcdef";
+const flagOf = (f: 0 | 1): 0 | 1 => (f === 1 ? 1 : 0);
+const freshRun = (r: InputRun): InputRun => [freshNumber(r[0])!, freshNumber(r[1])!, freshNumber(r[2])!, flagOf(r[3]), flagOf(r[4]), flagOf(r[5])];
+
 /**
  * Check a parsed file is a recording this version can play. Throws with the reason when not.
- * Every field is checked, so what is printed from a recording is never raw file content.
+ * The recording is built anew from the checked fields, so what is printed from it is
+ * never raw file content.
  */
 export function parseRecording(text: string): Recording {
   const r = JSON.parse(text) as Partial<Recording>;
-  if (r.format !== FORMAT_VERSION) throw new Error(`recording format ${String(r.format)} is not ${FORMAT_VERSION}`);
-  for (const k of ["seed", "night", "jobIndex", "dt", "steps"] as const) {
-    if (typeof r[k] !== "number" || !Number.isFinite(r[k])) throw new Error(`recording field ${k} is missing or not a number`);
-  }
-  if (typeof r.gameCommit !== "string" || !(r.gameCommit === "unknown" || COMMIT_RE.test(r.gameCommit))) {
-    throw new Error("recording field gameCommit is missing or not a commit");
-  }
-  if (!r.style || typeof r.style.name !== "string" || !STYLE_NAME_RE.test(r.style.name)) throw new Error("recording field style is missing or badly named");
+  if (r.format !== FORMAT_VERSION) throw new Error(`recording format ${freshNumber(r.format) ?? "missing"} is not ${FORMAT_VERSION}`);
+  const [seed, night, jobIndex, dt, steps] = (["seed", "night", "jobIndex", "dt", "steps"] as const).map((k) => numberField(r, k)) as [number, number, number, number, number];
+  const gameCommit = commitField(r.gameCommit);
+  const name = rebuilt(r.style?.name, STYLE_NAME_RE);
+  if (!r.style || name === null) throw new Error("recording field style is missing or badly named");
   if (validateSettings(r.style.settings).length) throw new Error("recording style settings do not match the schema");
   if (!Array.isArray(r.inputs) || !r.inputs.every(isRun)) throw new Error("recording inputs are not valid runs");
-  const total = r.inputs.reduce((sum, run) => sum + run[0], 0);
-  if (total !== r.steps) throw new Error(`recording has ${total} input steps but says ${r.steps}`);
-  return r as Recording;
+  const inputs = r.inputs.map(freshRun);
+  const total = inputs.reduce((sum, run) => sum + run[0], 0);
+  if (total !== steps) throw new Error(`recording has ${total} input steps but says ${steps}`);
+  return { format: FORMAT_VERSION, gameCommit, seed, night, jobIndex, dt, style: { name, settings: r.style.settings }, steps, inputs };
 }

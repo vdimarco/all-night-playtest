@@ -31,11 +31,12 @@ async function main() {
     maxReplays: parseInteger("max-replays", values["max-replays"], DEFAULT_SHRINK_LIMITS.maxReplays),
     maxSeconds: parseInteger("max-seconds", values["max-seconds"], DEFAULT_SHRINK_LIMITS.maxSeconds),
   });
-  await writeFile(projectPath(values.out, "--out"), `${JSON.stringify(r.recording)}\n`);
+  const out = projectPath(values.out, "--out");
+  await writeFile(out, `${JSON.stringify(r.recording)}\n`);
   console.log(`before: ${findingLine(want)}`);
   console.log(`after:  ${findingLine(r.finding)}`);
   console.log(`steps ${r.stepsBefore} -> ${r.stepsAfter}, runs ${r.runsBefore} -> ${r.runsAfter}, ${r.replays} replays in ${r.seconds.toFixed(1)} s, stopped: ${r.stoppedBy}`);
-  console.log(`recording: ${values.out}`);
+  console.log(`recording: ${out}`);
 }
 
 runMain(main);

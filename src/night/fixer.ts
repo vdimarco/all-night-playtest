@@ -79,7 +79,7 @@ export function oneLine(text: string): string {
 
 /** The line Tirion was asked to end with, else its first line. */
 export function changedLine(finalText: string): string {
-  const marked = /^CHANGED:\s*(.+)$/m.exec(finalText)?.[1];
+  const marked = /^CHANGED:(.*)$/m.exec(finalText)?.[1]?.trim() || undefined;
   const first = finalText.split("\n").find((l) => l.trim() !== "");
   return oneLine(marked ?? first ?? "") || "no description";
 }

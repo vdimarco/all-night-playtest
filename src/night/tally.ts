@@ -59,6 +59,23 @@ export function judgedAttempts(entries: readonly LogEntry[], bug: string): numbe
   return entries.filter((e) => e.step === LOG.judge && e.bug === bug && (e.result === "accepted" || e.result === "rejected")).length;
 }
 
+/**
+ * The Judge's verdict on the bug's last Fixer run, when the log already has it. A kill
+ * after that line and before the step's checkpoint reruns the step; judging again
+ * would count one attempt twice.
+ */
+export function verdictOfLastRun(entries: readonly LogEntry[], bug: string): { accepted: boolean; reason: string } | null {
+  for (let k = entries.length - 1; k >= 0; k--) {
+    const e = entries[k]!;
+    if (e.bug !== bug) continue;
+    if (e.step === LOG.fix && e.result === "start") return null;
+    if (e.step === LOG.judge && (e.result === "accepted" || e.result === "rejected")) {
+      return { accepted: e.result === "accepted", reason: typeof e.data?.reason === "string" ? e.data.reason : "" };
+    }
+  }
+  return null;
+}
+
 /** Fixer starts for a bug ever, so each run gets its own id. */
 export function fixerStartsFor(entries: readonly LogEntry[], bug: string): number {
   return entries.filter((e) => e.step === LOG.fix && e.result === "start" && e.bug === bug).length;

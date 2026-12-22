@@ -18,7 +18,7 @@ import type { FilmCrew } from "./steps/film.ts";
 import { type Referee, type RefereeAnswer, RefereeUnavailableError } from "./steps/referee.ts";
 import { UNAVAILABLE, failsInARow, retryAfter } from "../referee/retry.ts";
 import { killStrays } from "./strays.ts";
-import { LOG, type NightInfo, fixerRunsTonight, fixerStartsFor, judgedAttempts, lastRejection } from "./tally.ts";
+import { LOG, type NightInfo, fixerRunsTonight, fixerStartsFor, judgedAttempts, lastRejection, verdictOfLastRun } from "./tally.ts";
 
 /** Everything a step needs about tonight. */
 export interface NightContext {
@@ -276,8 +276,13 @@ export async function fixStep(ctx: NightContext, bug: string): Promise<StepOut> 
 
 export async function judgeStep(ctx: NightContext, bug: string): Promise<StepOut> {
   const s = mustState(ctx.files, bug);
-  const v = await ctx.judge.judge({ bug, repo: ctx.repo, base: s.base!, worktree: s.worktree!, recording: readRecording(s.shrunk!), finding: s.finding!, scratch: ctx.files.worktrees });
-  log(ctx, LOG.judge, v.accepted ? "accepted" : "rejected", bug, { reason: v.reason, checks: v.checks });
+  // Killed after the verdict line and before the checkpoint: use that verdict, so the attempt counts once.
+  let v = verdictOfLastRun(readLog(ctx.files.log).entries, bug);
+  if (!v) {
+    const j = await ctx.judge.judge({ bug, repo: ctx.repo, base: s.base!, worktree: s.worktree!, recording: readRecording(s.shrunk!), finding: s.finding!, scratch: ctx.files.worktrees });
+    log(ctx, LOG.judge, j.accepted ? "accepted" : "rejected", bug, { reason: j.reason, checks: j.checks });
+    v = j;
+  }
   if (v.accepted) return { bug, next: "go" };
   const used = judgedAttempts(readLog(ctx.files.log).entries, bug);
   if (used >= ctx.settings.fixer.attemptsPerBug) updateState(ctx.files, bug, { outcome: "rejected" });

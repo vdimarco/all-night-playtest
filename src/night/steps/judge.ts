@@ -44,6 +44,9 @@ export const simpleJudge: Judge = {
     const checks: JudgeVerdict["checks"] = { changedFiles: changed.length, outside: outside.length };
     if (!changed.length) return { accepted: false, reason: "nothing changed", checks };
     if (outside.length) return { accepted: false, reason: `changed files outside src/sim, src/city and test: ${outside.slice(0, 5).join(", ")}`, checks };
+    const ignored = input.repo.ignoredFiles(input.worktree, FIX_FOLDERS);
+    checks.ignored = ignored.length;
+    if (ignored.length) return { accepted: false, reason: `files git ignores would be judged but never committed: ${ignored.slice(0, 5).join(", ")}`, checks };
     const game = await loadGame(input.worktree);
     const still = replay(input.recording, game).findings.find((f) => sameBug(input.finding, f, DEFAULT_SHRINK_LIMITS.sameMetres));
     checks.stillBreaks = !!still;

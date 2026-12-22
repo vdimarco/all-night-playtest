@@ -1,5 +1,6 @@
 import { SETTINGS_SCHEMA, type StyleSettings, validateSettings } from "../players/settings.ts";
 import { STYLE_NAME_RE } from "../record/recording.ts";
+import { unfenced } from "../util/text.ts";
 
 export const MAX_COACH_REASON = 200;
 
@@ -39,7 +40,7 @@ const KEYS = ["name", "reason", "settings"];
 
 /** The one JSON object of the answer (a code fence round it is allowed), or why there is none. */
 function jsonOf(text: string): { value: unknown } | { error: string } {
-  const body = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, "$1");
+  const body = unfenced(text);
   try {
     return { value: JSON.parse(body) };
   } catch {

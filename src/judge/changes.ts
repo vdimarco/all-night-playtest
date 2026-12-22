@@ -18,6 +18,8 @@ export interface ChangeSet {
   /** Changed against the base, untracked files included. */
   files: string[];
   outside: string[];
+  /** Ignored files in the fix folders: judged from disk but never committed. */
+  ignored: string[];
   symlinks: string[];
   /** Test files the fix deleted. */
   deletedTests: string[];
@@ -40,6 +42,7 @@ export function changeSet(repo: GameRepo, worktree: string, base: string): Chang
   return {
     files,
     outside: files.filter((f) => !allowedPath(f)),
+    ignored: repo.ignoredFiles(worktree, FIX_FOLDERS),
     symlinks: kept.filter((f) => isLink(worktree, f)),
     deletedTests: deleted.filter((f) => f.startsWith("test/")),
     tests: kept.filter((f) => f.startsWith("test/")),
