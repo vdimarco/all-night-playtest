@@ -17,7 +17,8 @@ function isExecutable(p: string): boolean {
   }
 }
 
-function firstIn(dirs: readonly string[], name: string): string {
+/** The first executable file of that name in the folders, in order. */
+export function firstExecutable(dirs: readonly string[], name: string): string {
   for (const dir of dirs) {
     const p = join(dir, name);
     if (isExecutable(p)) return p;
@@ -27,7 +28,7 @@ function firstIn(dirs: readonly string[], name: string): string {
 
 /** Absolute path of a helper program, from the fixed list of folders. */
 export function programPath(name: Program): string {
-  return firstIn(SYSTEM_DIRS, name);
+  return firstExecutable(SYSTEM_DIRS, name);
 }
 
 /** The Fixer programs a settings file may name. `node` is this Node, for the stand-in Fixer in tests. */
@@ -35,7 +36,7 @@ export type FixerProgram = "tirion" | "node";
 
 export function fixerProgramPath(name: FixerProgram): string {
   if (name === "node") return process.execPath;
-  return firstIn([join(homedir(), ".local/bin"), ...SYSTEM_DIRS], "tirion");
+  return firstExecutable([join(homedir(), ".local/bin"), ...SYSTEM_DIRS], "tirion");
 }
 
 export const COMMIT_RE = /^[0-9a-f]{7,40}$/;

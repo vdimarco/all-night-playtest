@@ -16,6 +16,8 @@ export interface ScanOptions {
   tasks?: ScanTask[];
   workers?: number;
   cacheDir?: string;
+  /** Measure each night's vitals too. */
+  vitals?: boolean;
   /** Called for each night as it finishes. */
   onResult?: (r: ScanResult) => void;
 }
@@ -72,7 +74,7 @@ export async function scan(opts: ScanOptions): Promise<ScanSummary> {
   const tasks = opts.tasks ? [...opts.tasks] : scanTasks(opts.seeds, opts.nights, opts.styles);
   const count = Math.max(1, Math.min(opts.workers ?? 4, tasks.length));
   const results: ScanResult[] = [];
-  const data: WorkerData = { checkout: loaded.checkout, cacheDir };
+  const data: WorkerData = { checkout: loaded.checkout, cacheDir, ...(opts.vitals ? { vitals: true } : {}) };
   const t0 = performance.now();
   await Promise.all(Array.from({ length: count }, () => runWorker(data, tasks, results, opts.onResult)));
   return summarize(results, (performance.now() - t0) / 1000);

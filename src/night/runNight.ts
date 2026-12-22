@@ -1,5 +1,8 @@
 import { mkdirSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, join } from "node:path";
+import { fullJudge } from "../judge/judge.ts";
+import { claudeProvider } from "../referee/claudeProvider.ts";
+import { agentReferee } from "../referee/referee.ts";
 import { BugQueue } from "../bugs/queue.ts";
 import { appendLog, readLog, startHeartbeat } from "../log/runLog.ts";
 import { BugLoop, removeWorktrees } from "./bugLoop.ts";
@@ -50,6 +53,16 @@ async function cleanWorktrees(ctx: NightContext, flows: BugWorkflows): Promise<v
   if (removed) appendLog(ctx.files.log, { step: "worktrees", result: "cleaned", data: { removed, kept: keep.size } });
 }
 
+/** The Judge and Referee the settings ask for. */
+function crewOf(settings: NightSettings, files: RunFiles): Pick<NightContext, "judge" | "referee"> {
+  const c = settings.crew;
+  const provider = claudeProvider({ model: c.agentModel, scratch: join(files.dir, "agent-scratch"), timeoutMs: c.agentSeconds * 1000 });
+  return {
+    judge: c.judge === "simple" ? simpleJudge : fullJudge({ nights: c.judgeNights, variations: c.judgeVariations, workers: c.judgeWorkers, styles: settings.players.styles, nightNumbers: settings.players.nights }),
+    referee: c.referee === "simple" ? simpleReferee : agentReferee(provider),
+  };
+}
+
 function prepare(settings: NightSettings, files: RunFiles): void {
   for (const d of [files.dir, files.bugs, files.worktrees, files.recordings, files.omegaHome]) mkdirSync(d, { recursive: true });
   process.env.OMEGA_HOME = files.omegaHome; // Omega's store key stays in the run folder
@@ -75,7 +88,7 @@ export async function runNight(o: NightOptions): Promise<void> {
     const branch = `playtest/${night.date}`;
     repo.useNightBranch(branch, settings.game.baseCommit);
     await repo.addExcludes();
-    const ctx: NightContext = { settings, files, repo, branch, night, referee: simpleReferee, judge: simpleJudge, film: simpleFilmCrew, stop: o.stop };
+    const ctx: NightContext = { settings, files, repo, branch, night, ...crewOf(settings, files), film: simpleFilmCrew, stop: o.stop };
     const flows = new BugWorkflows(ctx, files.runs);
     await cleanWorktrees(ctx, flows);
     const players = new Players({ settings: settings.players, files, gameDir: repo.dir, queue, start: playedSoFar(readLog(files.log).entries) });

@@ -2,6 +2,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { situate } from "../bugs/situate.ts";
 import { loadGame } from "../game/loader.ts";
 import { styleByName } from "../players/settings.ts";
+import { VitalsMeter } from "../judge/vitals.ts";
 import { playNight } from "../run/night.ts";
 import type { ScanResult, ScanTask, WorkerData } from "./types.ts";
 
@@ -16,7 +17,8 @@ async function main() {
       port.close();
       return;
     }
-    const r = playNight(game, { seed: task.seed, night: task.night, style: styleByName(task.style) });
+    const meter = data.vitals ? new VitalsMeter() : null;
+    const r = playNight(game, { seed: task.seed, night: task.night, style: styleByName(task.style), ...(meter ? { observe: (f) => meter.observe(f) } : {}) });
     const result: ScanResult = {
       task,
       findings: r.findings,
@@ -24,6 +26,7 @@ async function main() {
       endPhase: r.endPhase,
       seconds: r.seconds,
       recording: r.findings.length ? r.recording : null,
+      ...(meter ? { vitals: meter.v } : {}),
     };
     port.postMessage(result);
   });

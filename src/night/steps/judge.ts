@@ -5,8 +5,9 @@ import { replay } from "../../run/night.ts";
 import { DEFAULT_SHRINK_LIMITS, sameBug } from "../../shrink/shrink.ts";
 import type { GameRepo } from "../gameRepo.ts";
 
-/** Folders a fix may change. */
-export const FIX_FOLDERS = ["src/sim", "src/city", "test"] as const;
+import { FIX_FOLDERS } from "../../judge/changes.ts";
+
+export { FIX_FOLDERS };
 
 export interface JudgeInput {
   bug: string;
@@ -16,6 +17,8 @@ export interface JudgeInput {
   worktree: string;
   recording: Recording;
   finding: Finding;
+  /** A folder under the run folder for the Judge's own checkouts and reports. */
+  scratch: string;
 }
 
 export interface JudgeVerdict {
@@ -26,14 +29,14 @@ export interface JudgeVerdict {
   checks: Record<string, string | number | boolean>;
 }
 
-/** Accepts or rejects a fix. Prompt 5 replaces the simple one with the full Judge. */
+/** Accepts or rejects a fix: the full Judge is in src/judge; the simple one stays for the kill test's stand-in Fixer. */
 export interface Judge {
   judge(input: JudgeInput): Promise<JudgeVerdict>;
 }
 
 const allowed = (f: string): boolean => FIX_FOLDERS.some((d) => f === d || f.startsWith(`${d}/`));
 
-/** Cheapest first: what changed, then the saved presses on the new version. */
+/** Cheapest first: what changed, then the saved presses on the new version. Used by the kill test only. */
 export const simpleJudge: Judge = {
   judge: async (input) => {
     const changed = input.repo.changedFiles(input.worktree, input.base);

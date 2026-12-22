@@ -19,5 +19,14 @@
     "maxNights": null
   },
   "shrink": { "maxReplays": 3000, "maxSeconds": 300 },
-  "bugPollSeconds": 10
+  "bugPollSeconds": 10,
+  "crew": {
+    "judge": "full",
+    "referee": "agent",
+    "agentModel": "claude-sonnet-5-5",
+    "agentSeconds": 120,
+    "judgeNights": 200,
+    "judgeVariations": 50,
+    "judgeWorkers": 4
+  }
 }

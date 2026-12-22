@@ -13,7 +13,25 @@ export interface NightSettings {
   shrink: { maxReplays: number; maxSeconds: number };
   /** Seconds the bug loop waits when there is no job. */
   bugPollSeconds: number;
+  crew: CrewSettings;
 }
+
+/** Which Judge and Referee: the real ones, or the simple ones the kill test's stand-in Fixer needs. */
+export interface CrewSettings {
+  judge: "full" | "simple";
+  referee: "agent" | "simple";
+  /** Model of the Omega agents, run by the claude program. */
+  agentModel: string;
+  agentSeconds: number;
+  /** Fresh nights the Judge plays on each version, and variations near the bug. */
+  judgeNights: number;
+  judgeVariations: number;
+  judgeWorkers: number;
+}
+
+export const DEFAULT_CREW: CrewSettings = {
+  judge: "full", referee: "agent", agentModel: "claude-sonnet-5-5", agentSeconds: 120, judgeNights: 200, judgeVariations: 50, judgeWorkers: 4,
+};
 
 export interface FixerSettings {
   /** `tirion`, or `node` with a script as the first argument (the stand-in in tests). */
@@ -104,6 +122,20 @@ function parsePlayers(v: unknown): PlayerSettings {
   };
 }
 
+function parseCrew(v: unknown): CrewSettings {
+  if (v === undefined) return { ...DEFAULT_CREW };
+  const o = { ...DEFAULT_CREW, ...obj(v, "crew") } as Obj;
+  return {
+    judge: text(o, "judge", /^(full|simple)$/) as CrewSettings["judge"],
+    referee: text(o, "referee", /^(agent|simple)$/) as CrewSettings["referee"],
+    agentModel: text(o, "agentModel", /^[\w.:-]{1,80}$/),
+    agentSeconds: int(o, "agentSeconds", 5, 3600),
+    judgeNights: int(o, "judgeNights", 1, 10_000),
+    judgeVariations: int(o, "judgeVariations", 1, 10_000),
+    judgeWorkers: int(o, "judgeWorkers", 1, 64),
+  };
+}
+
 /** Check a parsed settings object; throws with the first reason it is not valid. */
 export function parseSettings(v: unknown): NightSettings {
   const o = obj(v, "the file");
@@ -116,6 +148,7 @@ export function parseSettings(v: unknown): NightSettings {
     players: parsePlayers(o.players),
     shrink: { maxReplays: int(shrink, "maxReplays", 3, 1e6), maxSeconds: int(shrink, "maxSeconds", 1, 86_400) },
     bugPollSeconds: int(o, "bugPollSeconds", 1, 3600),
+    crew: parseCrew(o.crew),
   };
 }
 

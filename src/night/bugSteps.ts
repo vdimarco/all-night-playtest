@@ -4,6 +4,7 @@ import { loadGame } from "../game/loader.ts";
 import { appendLog, readLog } from "../log/runLog.ts";
 import type { Recording } from "../record/recording.ts";
 import type { Finding } from "../rules/types.ts";
+import { codeAround, placeMap } from "../referee/context.ts";
 import { replay } from "../run/night.ts";
 import { DEFAULT_SHRINK_LIMITS, sameBug, shrink } from "../shrink/shrink.ts";
 import { type BugState, type Blocked, type Outcome, bugDir, mustState, readRecording, updateState } from "./bugState.ts";
@@ -112,7 +113,11 @@ export async function shrinkStep(ctx: NightContext, bug: string): Promise<StepOu
 export async function refereeStep(ctx: NightContext, bug: string): Promise<StepOut> {
   const s = mustState(ctx.files, bug);
   const p = s.payload;
-  const a = await ctx.referee.decide({ bug, finding: s.finding ?? p.finding, situation: p.situation, seed: p.seed, night: p.night, style: p.style });
+  const finding = s.finding ?? p.finding;
+  const game = await loadGame(ctx.repo.dir);
+  const map = placeMap(readRecording(s.shrunk ?? p.recording), game, finding);
+  const code = codeAround(ctx.repo.dir, finding, p.situation.before);
+  const a = await ctx.referee.decide({ bug, finding, situation: p.situation, seed: p.seed, night: p.night, style: p.style, code, map });
   log(ctx, "referee", a.verdict, bug, { reason: a.reason });
   if (a.verdict === "bug") return { bug, next: "go" };
   return close(ctx, s, a.verdict === "intended" ? "not-a-bug" : "needs-v");
@@ -193,7 +198,7 @@ export async function fixStep(ctx: NightContext, bug: string): Promise<StepOut> 
 
 export async function judgeStep(ctx: NightContext, bug: string): Promise<StepOut> {
   const s = mustState(ctx.files, bug);
-  const v = await ctx.judge.judge({ bug, repo: ctx.repo, base: s.base!, worktree: s.worktree!, recording: readRecording(s.shrunk!), finding: s.finding! });
+  const v = await ctx.judge.judge({ bug, repo: ctx.repo, base: s.base!, worktree: s.worktree!, recording: readRecording(s.shrunk!), finding: s.finding!, scratch: ctx.files.worktrees });
   log(ctx, LOG.judge, v.accepted ? "accepted" : "rejected", bug, { reason: v.reason, checks: v.checks });
   if (v.accepted) return { bug, next: "go" };
   const used = judgedAttempts(readLog(ctx.files.log).entries, bug);

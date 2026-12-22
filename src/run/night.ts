@@ -30,6 +30,8 @@ export interface PlayOptions {
   /** Picks another stream of the player's random numbers, for searching. */
   variant?: number;
   dt?: number;
+  /** Sees each frame after the rules did; it must not change it. */
+  observe?: (frame: Frame) => void;
 }
 
 /** A fresh city and game for one night; the game changes its city, so nothing is shared. */
@@ -85,7 +87,7 @@ export function playNight(g: LoadedGame, opts: PlayOptions): PlayResult {
     const input = normalizeInput(player.decide(gm, dt));
     recorder.push(input);
     return input;
-  });
+  }, opts.observe);
   const recording: Recording = {
     format: FORMAT_VERSION,
     gameCommit: g.commit,

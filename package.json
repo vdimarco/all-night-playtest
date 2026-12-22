@@ -27,6 +27,7 @@
     "scan": "node src/cli/scan.ts",
     "bugs": "node src/cli/bugs.ts",
     "shrink": "node src/cli/shrink.ts",
+    "judge": "node src/cli/judge.ts",
     "night": "node src/cli/night.ts",
     "kill-test": "node src/cli/kill-test.ts"
   },

@@ -74,6 +74,8 @@ export function makeScratch(o: ScratchOptions): Scratch {
     players: { workers: 1, batch: 1, firstSeed: 5, nights: [1], styles: ["on-foot"], maxNights: 1 },
     shrink: { maxReplays: o.real ? 400 : 40, maxSeconds: 60 },
     bugPollSeconds: 1,
+    // The stand-in Fixer's edit is not a real fix, so the kill test uses the simple Judge and Referee (no model call).
+    crew: { judge: "simple", referee: "simple" },
   };
   const settingsFile = join(dir, "settings.json");
   writeFileSync(settingsFile, JSON.stringify(settings, null, 2));

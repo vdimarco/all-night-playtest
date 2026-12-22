@@ -10,6 +10,10 @@ export interface RefereeInput {
   seed: number;
   night: number;
   style: string;
+  /** A few lines of game code around the thing. */
+  code: string;
+  /** A short text map of the place at the finding's first step. */
+  map: string;
 }
 
 export interface RefereeAnswer {
@@ -18,7 +22,7 @@ export interface RefereeAnswer {
   reason: string;
 }
 
-/** Decides whether a finding is a bug. Prompt 5 replaces the simple one with an Omega agent. */
+/** Decides whether a finding is a bug: the Omega agent is in src/referee; the simple one stays for the kill test. */
 export interface Referee {
   decide(input: RefereeInput): Promise<RefereeAnswer>;
 }

@@ -20,7 +20,7 @@ export interface PromptInput {
   rejection: string | null;
 }
 
-const RULE_TEXT: Record<string, string> = {
+export const RULE_TEXT: Record<string, string> = {
   "inside-building": "No car or person inside a building.",
   jump: "No jumps in position.",
   overlap: "No overlapping cars.",
