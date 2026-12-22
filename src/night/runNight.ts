@@ -55,15 +55,16 @@ export function logCrash(settingsFile: string, err: unknown): string | null {
 }
 
 /** The open night, or a new one starting now. Restarted with the same command, the same night goes on. */
-function nightOf(files: RunFiles, hours: number): NightInfo {
+function nightOf(files: RunFiles, hours: number, fixer: NightSettings["fixer"]): NightInfo {
   const now = new Date();
   const open = openNight(readLog(files.log).entries, now);
+  const caps = { runsPerNight: fixer.runsPerNight, attemptsPerBug: fixer.attemptsPerBug };
   if (open) {
-    appendLog(files.log, { step: LOG.night, result: "resume", data: { date: open.date, endsAt: open.endsAt } });
+    appendLog(files.log, { step: LOG.night, result: "resume", data: { date: open.date, endsAt: open.endsAt, ...caps } });
     return open;
   }
   const endsAt = new Date(now.getTime() + hours * 3_600_000).toISOString();
-  appendLog(files.log, { step: LOG.night, result: "start", data: { date: now.toISOString().slice(0, 10), endsAt, hours } });
+  appendLog(files.log, { step: LOG.night, result: "start", data: { date: now.toISOString().slice(0, 10), endsAt, hours, ...caps } });
   const started = openNight(readLog(files.log).entries, now);
   if (!started) throw new Error("the night's start line could not be read back from the log");
   return started;
@@ -112,7 +113,7 @@ export async function runNight(o: NightOptions): Promise<StopReason> {
   const stopBeat = startHeartbeat(files.log, () => ({ nights: players?.played ?? 0 }), o.heartbeatMs);
   try {
     if (lock.tookOverFrom !== null) appendLog(files.log, { step: "lock", result: "taken-over", data: { deadPid: lock.tookOverFrom } });
-    const night = nightOf(files, o.hours);
+    const night = nightOf(files, o.hours, settings.fixer);
     const repo = new GameRepo(settings.game.dir);
     const branch = `playtest/${night.date}`;
     repo.useNightBranch(branch, settings.game.baseCommit);

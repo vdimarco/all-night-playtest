@@ -31,6 +31,13 @@ export function playedSoFar(entries: readonly LogEntry[]): number {
   return 0;
 }
 
+/** Nights per style, for the log. */
+export function perStyle(tasks: readonly ScanTask[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const t of tasks) out[t.style] = (out[t.style] ?? 0) + 1;
+  return out;
+}
+
 export interface PlayersOptions {
   settings: PlayerSettings;
   files: RunFiles;
@@ -85,7 +92,8 @@ export class Players {
       findings += this.save(r, commit);
     }
     this.played += tasks.length;
-    appendLog(this.o.files.log, { step: PLAY, result: "batch", data: { from: this.played - tasks.length, next: this.played, nights: tasks.length, findings, seconds: Math.round(summary.wallSeconds * 10) / 10 } });
+    const data = { from: this.played - tasks.length, next: this.played, nights: tasks.length, perStyle: perStyle(tasks), findings, seconds: Math.round(summary.wallSeconds * 10) / 10 };
+    appendLog(this.o.files.log, { step: PLAY, result: "batch", data });
   }
 
   /**

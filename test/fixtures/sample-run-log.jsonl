@@ -1,0 +1,36 @@
+{"time":"2026-12-21T22:00:00.000Z","pid":4100,"step":"night","result":"start","data":{"date":"2026-12-21","endsAt":"2026-12-22T06:00:00.000Z","hours":8,"runsPerNight":25,"attemptsPerBug":2}}
+{"time":"2026-12-21T22:01:00.000Z","pid":4100,"step":"heartbeat","result":"alive","data":{"nights":0}}
+{"time":"2026-12-21T22:01:30.000Z","pid":4100,"step":"find","result":"new","bug":"B001","data":{"key":"inside-building:hall:careful","recording":"night/rec/s1-n1-careful.json","seed":1,"night":1,"style":"careful","steps":3901,"strength":4.2,"time":61.5,"x":10.5,"z":-3,"rule":"inside-building","findingSeconds":4.2,"detail":"inside the hall for 4.2 s"}}
+{"time":"2026-12-21T22:01:31.000Z","pid":4100,"step":"find","result":"new","bug":"B002","data":{"key":"jump:bridge:clumsy","recording":"night/rec/s2-n1-clumsy.json","seed":2,"night":1,"style":"clumsy","steps":2000,"strength":1.5,"time":30,"x":1,"z":2,"rule":"jump","findingSeconds":0,"detail":"moved 3.5 m in one step; walking allows 2 m"}}
+{"time":"2026-12-21T22:01:32.000Z","pid":4100,"step":"find","result":"again","bug":"B001","data":{"key":"inside-building:hall:careful","recording":"night/rec/s3-n1-careful.json","seed":3,"night":1,"style":"careful","steps":3000,"strength":5,"time":70,"x":10,"z":-3,"rule":"inside-building","findingSeconds":5,"detail":"inside the hall for 5 s"}}
+{"time":"2026-12-21T22:01:33.000Z","pid":4100,"step":"find","result":"new","bug":"B003","data":{"key":"stuck:gate:on-foot","recording":"night/rec/s4-n1-on-foot.json","seed":4,"night":1,"style":"on-foot","steps":1500,"strength":12,"time":80,"x":0,"z":0,"rule":"stuck","findingSeconds":12,"detail":"did not move for 12 s"}}
+{"time":"2026-12-21T22:01:34.000Z","pid":4100,"step":"find","result":"new","bug":"B004","data":{"key":"overlap:market:random","recording":"night/rec/s5-n1-random.json","seed":5,"night":1,"style":"random","steps":900,"strength":2,"time":20,"x":5,"z":5,"rule":"overlap","findingSeconds":2,"detail":"two people in one place for 2 s"}}
+{"time":"2026-12-21T22:02:00.000Z","pid":4100,"step":"play","result":"batch","data":{"from":0,"next":8,"nights":8,"perStyle":{"careful":2,"clumsy":2,"on-foot":2,"random":2},"findings":5,"seconds":42.1}}
+{"time":"2026-12-21T22:02:01.000Z","pid":4100,"step":"heartbeat","result":"alive","data":{"nights":8}}
+{"time":"2026-12-21T22:02:02.000Z","pid":4100,"step":"bug","result":"begin","bug":"B001","data":{"key":"inside-building:hall:careful"}}
+{"time":"2026-12-21T22:02:03.000Z","pid":4100,"step":"shrink","result":"start","bug":"B001"}
+{"time":"2026-12-21T22:03:00.000Z","pid":4100,"step":"shrink","result":"done","bug":"B001","data":{"seed":1,"findingTime":61.5,"rule":"inside-building","findingSeconds":4.1,"detail":"inside the hall for 4.1 s","stepsBefore":3901,"stepsAfter":530,"replays":80,"seconds":55.3,"stoppedBy":"done"}}
+{"time":"2026-12-21T22:03:10.000Z","pid":4100,"step":"referee","result":"bug","bug":"B001","data":{"reason":"people cannot walk through walls"}}
+{"time":"2026-12-21T22:03:11.000Z","pid":4100,"step":"fix","result":"start","bug":"B001","data":{"run":"B001-r1","attempt":1,"rule":"inside-building","worktree":"night/worktrees/B001-a1"}}
+{"time":"2026-12-21T22:10:00.000Z","pid":4100,"step":"fix","result":"done","bug":"B001","session":"tir-aaa111","data":{"run":"B001-r1","exitCode":0,"seconds":409,"outcome":"completed","changed":"walls block people","usage":{"input_tokens":1200}}}
+{"time":"2026-12-21T22:15:00.000Z","pid":4100,"step":"judge","result":"accepted","bug":"B001","data":{"reason":"all 9 checks passed; SonarQube was NOT checked","checks":{"files.ok":true,"files.ms":3,"replay.ok":true,"replay.seconds":0,"sonar.ok":true,"sonar.result":"not checked","sonar":"not checked","totalMs":290000}}}
+{"time":"2026-12-21T22:15:01.000Z","pid":4100,"step":"commit","result":"done","bug":"B001","data":{"commit":"0123456789abcdef0123456789abcdef01234567","branch":"playtest/2026-12-21"}}
+{"time":"2026-12-21T22:15:02.000Z","pid":4100,"step":"film","result":"planned","bug":"B001","data":{"file":"night/bugs/B001/film-plan.json"}}
+{"time":"2026-12-21T22:15:03.000Z","pid":4100,"step":"bug","result":"committed","bug":"B001","data":{"commit":"0123456789abcdef0123456789abcdef01234567","worktreesRemoved":1}}
+{"time":"2026-12-21T22:16:00.000Z","pid":4100,"step":"bug","result":"begin","bug":"B002","data":{"key":"jump:bridge:clumsy"}}
+{"time":"2026-12-21T22:17:00.000Z","pid":4100,"step":"shrink","result":"done","bug":"B002","data":{"seed":2,"findingTime":30,"rule":"jump","findingSeconds":0,"detail":"moved 3.5 m in one step; walking allows 2 m","stepsBefore":2000,"stepsAfter":120,"replays":40,"stoppedBy":"done"}}
+{"time":"2026-12-21T22:17:10.000Z","pid":4100,"step":"referee","result":"bug","bug":"B002","data":{"reason":"nobody jumps 3.5 m"}}
+{"time":"2026-12-21T22:17:11.000Z","pid":4100,"step":"fix","result":"start","bug":"B002","data":{"run":"B002-r1","attempt":1,"rule":"jump"}}
+{"time":"2026-12-21T22:20:00.000Z","pid":4100,"step":"fix","result":"done","bug":"B002","session":"tir-bbb222","data":{"run":"B002-r1","exitCode":0,"seconds":169}}
+{"time":"2026-12-21T22:21:00.000Z","pid":4100,"step":"judge","result":"rejected","bug":"B002","data":{"reason":"replay: the recording still breaks the rule","checks":{"files.ok":true,"replay.ok":false,"replay.ms":900}}}
+{"time":"2026-12-21T22:21:01.000Z","pid":4100,"step":"fix","result":"start","bug":"B002","data":{"run":"B002-r2","attempt":2,"rule":"jump"}}
+{"time":"2026-12-21T22:22:00.000Z","pid":4100,"step":"fix","result":"unavailable","bug":"B002","session":"tir-ccc333","data":{"run":"B002-r2","exitCode":75,"seconds":59,"error":"usage limit reached","waitSeconds":600,"usageLimit":true}}
+{"time":"2026-12-21T22:32:00.000Z","pid":4100,"step":"fix","result":"start","bug":"B002","data":{"run":"B002-r3","attempt":2,"rule":"jump","resume":"tir-ccc333"}}
+{"time":"2026-12-21T22:35:00.000Z","pid":4100,"step":"fix","result":"done","bug":"B002","session":"tir-ccc333","data":{"run":"B002-r3","exitCode":0,"seconds":180}}
+{"time":"2026-12-21T22:36:00.000Z","pid":4100,"step":"judge","result":"rejected","bug":"B002","data":{"reason":"files: changed src/ui outside the allowed folders","checks":{"files.ok":false,"files.changed":3}}}
+{"time":"2026-12-21T22:36:01.000Z","pid":4100,"step":"bug","result":"rejected","bug":"B002","data":{"worktreesRemoved":1}}
+{"time":"2026-12-21T22:37:00.000Z","pid":4100,"step":"bug","result":"begin","bug":"B003","data":{"key":"stuck:gate:on-foot"}}
+{"time":"2026-12-21T22:38:00.000Z","pid":4100,"step":"referee","result":"intended","bug":"B003","data":{"reason":"the gate is closed at night on purpose"}}
+{"time":"2026-12-21T22:38:01.000Z","pid":4100,"step":"bug","result":"not-a-bug","bug":"B003","data":{"worktreesRemoved":0}}
+{"time":"2026-12-21T23:00:00.000Z","pid":4100,"step":"heartbeat","result":"alive","data":{"nights":8}}
+{"time":"2026-12-21T23:00:05.000Z","pid":4100,"step":"night","result":"stop","data":{"reason":"nothing-left","nights":8}}

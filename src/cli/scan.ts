@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { STYLE_NAMES } from "../players/settings.ts";
 import { appendLog, startHeartbeat } from "../log/runLog.ts";
+import { perStyle } from "../night/players.ts";
 import { FINDINGS_FILE, scan } from "../scan/scan.ts";
 import type { ScanResult } from "../scan/types.ts";
 import { projectPath } from "../safety/paths.ts";
@@ -44,7 +45,7 @@ async function main() {
     checkout: values.game, seeds: parseList(values.seeds), nights: parseList(values.nights), styles, workers, onResult: () => played++,
   });
   stopBeat();
-  if (log) appendLog(log, { step: "scan", result: "done", data: { nights: summary.nights, perRule: summary.perRule } });
+  if (log) appendLog(log, { step: "scan", result: "done", data: { nights: summary.nights, perStyle: perStyle(summary.results.map((r) => r.task)), perRule: summary.perRule } });
   for (const r of summary.results) {
     if (!r.findings.length) continue;
     const where = outDir ? ` -> ${await saveRecording(outDir, r)}` : "";

@@ -48,6 +48,8 @@ test("the same bug found again is one job with a count, and its number holds aft
   assert.equal(tally.get("B001")?.best.seed, 77, "the longer stay is the better example");
   const payload = reopened.jobs()[0]?.payload as unknown as Found;
   assert.deepEqual([payload.recording, payload.gameCommit, payload.finding.rule], ["night/recordings/s4-n1.json", "1df3b88", "inside-building"]);
+  const first = readLog(f.log).entries.find((e) => e.step === "find");
+  assert.deepEqual([first?.data?.rule, first?.data?.findingSeconds, first?.data?.detail], ["inside-building", 0.25, "person centre inside building"], "the report can show what was measured");
   reopened.close();
 });
 

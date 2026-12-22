@@ -9,7 +9,7 @@ import { codeAround } from "../referee/context.ts";
 import { DEFAULT_SHRINK_LIMITS, sameBug } from "../shrink/shrink.ts";
 import { type BugState, type Blocked, type Outcome, bugDir, mustState, readRecording, updateState } from "./bugState.ts";
 import type { RunFiles } from "./files.ts";
-import { type FixerResult, runFixer } from "./fixer.ts";
+import { type FixerResult, LIMIT_ERROR_RE, runFixer } from "./fixer.ts";
 import { type GameRepo, bugLine } from "./gameRepo.ts";
 import { fixerPrompt } from "./prompt.ts";
 import type { NightSettings } from "./settings.ts";
@@ -132,7 +132,8 @@ export async function shrinkStep(ctx: NightContext, bug: string): Promise<StepOu
   const file = join(bugDir(ctx.files, bug), "shrunk.json");
   writeFileSync(file, `${JSON.stringify(r.recording)}\n`);
   updateState(ctx.files, bug, { shrunk: file, finding: r.finding });
-  const data = { seed: picked.rec.seed, findingTime: picked.finding.time, stepsBefore: r.stepsBefore, stepsAfter: r.stepsAfter, replays: r.replays, seconds: Math.round(r.seconds * 10) / 10, stoppedBy: r.stoppedBy };
+  const measured = { rule: r.finding.rule, findingSeconds: r.finding.seconds, detail: r.finding.detail };
+  const data = { seed: picked.rec.seed, findingTime: picked.finding.time, ...measured, stepsBefore: r.stepsBefore, stepsAfter: r.stepsAfter, replays: r.replays, seconds: Math.round(r.seconds * 10) / 10, stoppedBy: r.stoppedBy };
   log(ctx, "shrink", "done", bug, data);
   return { bug, next: "go" };
 }
@@ -202,7 +203,7 @@ function planFix(ctx: NightContext, s: BugState): FixPlan | StepOut {
 function logFixEnd(ctx: NightContext, bug: string, run: string, r: FixerResult): void {
   const data = {
     run, exitCode: r.exitCode, seconds: Math.round(r.seconds), outcome: r.outcome, changed: r.changed, usage: r.usage,
-    ...(r.error ? { error: r.error } : {}), ...(r.status === "unavailable" ? { waitSeconds: r.waitSeconds } : {}),
+    ...(r.error ? { error: r.error } : {}), ...(r.status === "unavailable" ? { waitSeconds: r.waitSeconds, usageLimit: LIMIT_ERROR_RE.test(r.error ?? "") } : {}),
   };
   log(ctx, "fix", r.status, bug, data, r.sessionId ?? undefined);
 }

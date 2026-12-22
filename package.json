@@ -29,6 +29,7 @@
     "shrink": "node src/cli/shrink.ts",
     "judge": "node src/cli/judge.ts",
     "night": "node src/cli/night.ts",
+    "report": "node src/cli/report.ts",
     "kill-test": "node src/cli/kill-test.ts"
   },
   "dependencies": {

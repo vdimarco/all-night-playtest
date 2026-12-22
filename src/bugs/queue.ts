@@ -107,7 +107,8 @@ export class BugQueue {
     const payload = payloadOf(found) as unknown as Json;
     const { deduped } = this.queue.enqueue({ idempotencyKey: key, kind: BUG_KIND, payload, maxAttempts: MAX_ATTEMPTS });
     const bug = this.numberOf(key);
-    const data = exampleOf(key, found) as unknown as Record<string, unknown>;
+    const { rule, seconds: findingSeconds, detail } = found.finding;
+    const data = { ...exampleOf(key, found), rule, findingSeconds, detail } as unknown as Record<string, unknown>;
     appendLog(this.logPath, { step: "find", result: deduped ? "again" : "new", bug, data });
     return { bug, key, isNew: !deduped };
   }
