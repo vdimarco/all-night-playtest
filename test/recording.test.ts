@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { FORMAT_VERSION, InputRecorder, expandInputs, normalizeInput, parseRecording, roundAxis } from "../src/record/recording.ts";
+import { FORMAT_VERSION, InputRecorder, MATHS_VERSION, expandInputs, normalizeInput, parseRecording, roundAxis } from "../src/record/recording.ts";
 import { STYLE_NAMES, styleByName, validateSettings } from "../src/players/settings.ts";
 import { parseList } from "../src/cli/args.ts";
 
@@ -25,13 +25,15 @@ test("inputs run-length encode and expand back to the same list", () => {
 
 test("parseRecording rejects a file whose runs do not add up or hold unrounded axes", () => {
   const good = {
-    format: FORMAT_VERSION, gameCommit: "abc1234", seed: 1, night: 1, jobIndex: 0, dt: 1 / 60,
+    format: FORMAT_VERSION, maths: MATHS_VERSION, gameCommit: "abc1234", seed: 1, night: 1, jobIndex: 0, dt: 1 / 60,
     style: styleByName("careful"), steps: 3, inputs: [[3, 0.5, 0, 0, 0, 0]],
   };
   assert.equal(parseRecording(JSON.stringify(good)).steps, 3);
   assert.throws(() => parseRecording(JSON.stringify({ ...good, steps: 4 })), /3 input steps/);
   assert.throws(() => parseRecording(JSON.stringify({ ...good, inputs: [[3, 0.555, 0, 0, 0, 0]] })), /not valid runs/);
   assert.throws(() => parseRecording(JSON.stringify({ ...good, format: 99 })), /format 99/);
+  assert.throws(() => parseRecording(JSON.stringify({ ...good, format: 1 })), /format 1 .* no longer replays exactly/);
+  assert.throws(() => parseRecording(JSON.stringify({ ...good, maths: "engine" })), /maths engine .* no longer replays/);
 });
 
 test("every built-in style passes its own schema", () => {

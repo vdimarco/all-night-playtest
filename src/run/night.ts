@@ -3,7 +3,7 @@ import type { GameLike, PlayerInput } from "../game/types.ts";
 import { Player } from "../players/player.ts";
 import { Rng, seedFrom } from "../players/rng.ts";
 import { type Style, assertSettings, isTrying } from "../players/settings.ts";
-import { FORMAT_VERSION, InputRecorder, type Recording, expandInputs, normalizeInput } from "../record/recording.ts";
+import { FORMAT_VERSION, InputRecorder, MATHS_VERSION, type Recording, expandInputs, normalizeInput } from "../record/recording.ts";
 import { type Finding, RuleBook, allRules } from "../rules/index.ts";
 import { LIMITS } from "../rules/limits.ts";
 import { type Frame, FrameBuilder } from "../world/frame.ts";
@@ -90,6 +90,7 @@ export function playNight(g: LoadedGame, opts: PlayOptions): PlayResult {
   }, opts.observe);
   const recording: Recording = {
     format: FORMAT_VERSION,
+    maths: MATHS_VERSION,
     gameCommit: g.commit,
     seed: opts.seed,
     night: opts.night,

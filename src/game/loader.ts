@@ -8,6 +8,7 @@ import { build } from "esbuild";
 import { projectPath } from "../safety/paths.ts";
 import { COMMIT_RE, programPath } from "../safety/programs.ts";
 import { byCodeUnit } from "../util/order.ts";
+import { MATHS_VERSION } from "./math.ts";
 import type { GameModule } from "./types.ts";
 
 /** The folders of a game checkout that the headless simulation needs. */
@@ -33,6 +34,24 @@ export interface LoadedGame {
 
 export const DEFAULT_CACHE = resolve(import.meta.dirname, "../../night/.cache/bundles");
 
+let mathsCode: Promise<string> | null = null;
+
+/**
+ * src/game/math.ts as a plain script that defines `__nightMaths` and changes nothing
+ * global. The game bundle and the filmed page both get the functions from it.
+ */
+export function mathsScript(): Promise<string> {
+  mathsCode ??= build({
+    entryPoints: [join(import.meta.dirname, "math.ts")],
+    bundle: true, format: "iife", globalName: "__nightMaths", platform: "neutral", target: "es2022", write: false, logLevel: "silent",
+  }).then((r) => r.outputFiles[0]!.text);
+  return mathsCode;
+}
+
+/** Put first in the game bundle: its module scope gets a Math with the same-everywhere functions; the global Math is untouched. */
+export const mathsBanner = async (): Promise<string> =>
+  `const Math = (() => {\n${await mathsScript()}\nreturn __nightMaths.withNightMaths(globalThis.Math);\n})();\n`;
+
 async function listSources(checkout: string): Promise<string[]> {
   const files: string[] = [];
   for (const dir of SIM_DIRS) {
@@ -42,9 +61,10 @@ async function listSources(checkout: string): Promise<string[]> {
   return files.sort(byCodeUnit);
 }
 
-/** A hash of every simulation source file, name and content, so a changed checkout gets a new bundle. */
+/** A hash of every simulation source file, name and content, and of the maths, so a change to either gets a new bundle. */
 export async function contentHash(checkout: string): Promise<string> {
   const h = createHash("sha256");
+  h.update(`maths ${MATHS_VERSION}\0`).update(await mathsScript()).update("\0");
   for (const f of await listSources(checkout)) {
     h.update(f).update("\0").update(await readFile(join(checkout, f))).update("\0");
   }
@@ -65,6 +85,7 @@ export function gameCommit(checkout: string): string {
 async function bundle(checkout: string, outFile: string): Promise<void> {
   const result = await build({
     stdin: { contents: ENTRY, resolveDir: checkout, sourcefile: "night-playtest-entry.ts", loader: "ts" },
+    banner: { js: await mathsBanner() },
     bundle: true,
     format: "esm",
     platform: "neutral",

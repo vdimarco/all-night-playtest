@@ -1,14 +1,20 @@
+import { MATHS_VERSION } from "../game/math.ts";
+
+export { MATHS_VERSION };
 import type { PlayerInput } from "../game/types.ts";
 import { type StyleSettings, validateSettings } from "../players/settings.ts";
 import { COMMIT_RE } from "../safety/programs.ts";
 
-export const FORMAT_VERSION = 1;
+/** 2: played with the same-everywhere maths of src/game/math.ts, named in `maths`. */
+export const FORMAT_VERSION = 2;
 
 /** One run of equal inputs: [steps, throttle, steer, handbrake, swap, exit], flags as 0 or 1. */
 export type InputRun = [number, number, number, 0 | 1, 0 | 1, 0 | 1];
 
 export interface Recording {
   format: number;
+  /** The maths the game was played with (MATHS_VERSION). */
+  maths: string;
   gameCommit: string;
   seed: number;
   night: number;
@@ -114,7 +120,9 @@ const STYLE_NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
  */
 export function parseRecording(text: string): Recording {
   const r = JSON.parse(text) as Partial<Recording>;
+  if (r.format === 1) throw new Error("recording format 1 was played with the engine's own Math functions and no longer replays exactly; play it again with this version");
   if (r.format !== FORMAT_VERSION) throw new Error(`recording format ${String(r.format)} is not ${FORMAT_VERSION}`);
+  if (r.maths !== MATHS_VERSION) throw new Error(`recording maths ${String(r.maths)} is not ${MATHS_VERSION}; it no longer replays exactly`);
   for (const k of ["seed", "night", "jobIndex", "dt", "steps"] as const) {
     if (typeof r[k] !== "number" || !Number.isFinite(r[k])) throw new Error(`recording field ${k} is missing or not a number`);
   }

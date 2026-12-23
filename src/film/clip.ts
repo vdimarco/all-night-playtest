@@ -1,0 +1,226 @@
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { type LoadedGame, loadGame } from "../game/loader.ts";
+import type { Recording } from "../record/recording.ts";
+import type { Finding } from "../rules/types.ts";
+import { type Drawing, type Launched, type PwBrowser, launchBrowser, openGamePage } from "./browser.ts";
+import { type Captions, type FilmFacts, type SideFact, captions } from "./captions.ts";
+import { overlayHtml, renderCard, slowHtml, titleHtml } from "./cards.ts";
+import { type ClipPlan, clipPlan, slowSpan } from "./clipPlan.ts";
+import { FPS, clipArgs, runFfmpeg, titleArgs, videoSeconds } from "./ffmpeg.ts";
+import { factsFromLog, logFilm } from "./filmLog.ts";
+import { type Measured, measure, paddedRecording } from "./measure.ts";
+import { SAVE_KEY } from "./pageControl.ts";
+import { type HashCheck, mismatchText } from "./pageHash.ts";
+import { recordSide } from "./side.ts";
+import { type GameServer, startGameServer } from "./vite.ts";
+import { addWorktree, removeWorktree } from "./worktrees.ts";
+
+export interface ClipJob {
+  /** "B001", or a name for a recording that is not a bug. */
+  name: string;
+  recording: Recording;
+  /** The bug's finding; when null the first finding on the old version is used. */
+  want: Finding | null;
+  before: string;
+  after: string;
+  /** The game repo: has both commits and node_modules. */
+  gameDir: string;
+  /** Where the clip and its cards go. */
+  outDir: string;
+  /** Scratch: worktrees, frames, vite caches. Emptied afterwards. */
+  workDir: string;
+  log: string;
+  /** The page's fixed picture quality, ?q=. */
+  quality: number;
+  /** Longest the clip may take, s; then everything it started is stopped and removed. */
+  maxSeconds: number;
+}
+
+export interface ClipOutcome {
+  made: boolean;
+  clip?: string;
+  title?: string;
+  seconds?: number;
+  reason?: string;
+  checks: HashCheck[];
+  /** Which drew the clip: the GPU or SwiftShader, and the WebGL renderer name. */
+  drawing?: Drawing;
+  renderer?: string;
+}
+
+export const TITLE_SECONDS = 3;
+
+interface Side {
+  commit: string;
+  game: LoadedGame;
+  checkout: string;
+}
+
+/** One worktree per distinct commit. */
+async function checkouts(job: ClipJob, held: Held): Promise<[Side, Side]> {
+  const made = held.worktrees;
+  const byCommit = new Map<string, Side>();
+  for (const commit of [job.before, job.after]) {
+    if (byCommit.has(commit)) continue;
+    mustGoOn(held);
+    const checkout = addWorktree(job.gameDir, job.workDir, `${job.name}-${commit.slice(0, 7)}`, commit);
+    made.push(checkout);
+    byCommit.set(commit, { commit, checkout, game: await loadGame(checkout) });
+  }
+  return [byCommit.get(job.before)!, byCommit.get(job.after)!];
+}
+
+interface Measurement {
+  plan: ClipPlan;
+  before: Measured;
+  after: Measured;
+}
+
+/** Headless first: where the bug is on the old version, then hashes at the check steps on both. */
+function measureBoth(job: ClipJob, a: Side, b: Side): Measurement {
+  const rec = paddedRecording(job.recording);
+  const first = measure(rec, a.game, job.want);
+  if (!first.finding) throw new Error(`the old version ${a.commit.slice(0, 7)} does not show the bug with these presses`);
+  const steps = Math.min(first.steps, measure(rec, b.game, first.finding).steps);
+  const plan = clipPlan(first.finding.step, steps, rec.dt);
+  return { plan, before: measure(rec, a.game, first.finding, plan.checks), after: measure(rec, b.game, first.finding, plan.checks) };
+}
+
+const sideFact = (commit: string, m: Measured): SideFact => ({
+  commit,
+  finding: m.finding ? { step: m.finding.step, time: m.finding.time, seconds: m.finding.seconds } : null,
+});
+
+function factsOf(job: ClipJob, m: Measurement): FilmFacts {
+  const f = m.before.finding!;
+  const r = job.recording;
+  return {
+    name: job.name, seed: r.seed, night: r.night, style: r.style.name, rule: f.rule, who: f.who,
+    before: sideFact(job.before, m.before), after: sideFact(job.after, m.after), slowFactor: m.plan.slowFactor,
+  };
+}
+
+/** Both sides, frame by frame on the page's controlled clock. */
+async function film(job: ClipJob, browser: PwBrowser, urls: [string, string], sides: [Side, Side], m: Measurement): Promise<HashCheck[][]> {
+  const r = job.recording;
+  const pagePlan = { saveKey: SAVE_KEY, night: r.night, jobIndex: r.jobIndex, dt: r.dt, inputs: paddedRecording(r).inputs };
+  const out: HashCheck[][] = [];
+  for (const [k, side] of sides.entries()) {
+    const page = await openGamePage(browser, urls[k]!, pagePlan, r.seed, job.quality);
+    try {
+      const headless = (k === 0 ? m.before : m.after).hashes;
+      out.push(await recordSide({ page, plan: m.plan, mod: side.game.module, dt: r.dt, headless, framesDir: join(job.workDir, `${job.name}-frames-${k}`) }));
+    } finally {
+      await page.close();
+    }
+  }
+  return out;
+}
+
+async function encode(job: ClipJob, browser: PwBrowser, caps: Captions, plan: ClipPlan): Promise<{ clip: string; title: string }> {
+  mkdirSync(job.outDir, { recursive: true });
+  const card = (n: string) => join(job.workDir, `${job.name}-${n}.png`);
+  await renderCard(browser, overlayHtml(caps), card("overlay"), true);
+  await renderCard(browser, slowHtml(caps), card("slow"), true);
+  await renderCard(browser, titleHtml(caps), card("title"), false);
+  const clip = join(job.outDir, `${job.name}-clip.mp4`);
+  const title = join(job.outDir, `${job.name}-title.mp4`);
+  const slow = slowSpan(plan, FPS);
+  const frames = (k: number) => join(job.workDir, `${job.name}-frames-${k}`);
+  await runFfmpeg(clipArgs({ beforeFrames: frames(0), afterFrames: frames(1), overlay: card("overlay"), slow: card("slow"), slowFrom: slow.from, slowTo: slow.to, out: clip }));
+  await runFfmpeg(titleArgs(card("title"), TITLE_SECONDS, title));
+  return { clip, title };
+}
+
+/** Everything a clip starts, so it can all be stopped and removed however the clip ends. */
+interface Held {
+  worktrees: string[];
+  servers: GameServer[];
+  browser: PwBrowser | null;
+  /** Set when the clip is over: nothing new may be started. */
+  stopped: boolean;
+}
+
+function mustGoOn(held: Held): void {
+  if (held.stopped) throw new Error("the film was stopped");
+}
+
+/** Stop and remove everything held; safe to call twice. */
+async function release(job: ClipJob, held: Held): Promise<void> {
+  const browser = held.browser;
+  held.browser = null;
+  await browser?.close().catch(() => {});
+  for (const s of held.servers.splice(0)) await s.stop();
+  for (const w of held.worktrees.splice(0)) removeWorktree(job.gameDir, w);
+  rmSync(job.workDir, { recursive: true, force: true });
+}
+
+/** Servers, browser, frames, hash check, then the clip; or the reason there is none. */
+async function shootAndCut(job: ClipJob, sides: [Side, Side], m: Measurement, held: Held): Promise<ClipOutcome> {
+  const nodeModules = join(job.gameDir, "node_modules");
+  const byCheckout = new Map<string, string>();
+  for (const s of sides) {
+    if (byCheckout.has(s.checkout)) continue;
+    mustGoOn(held);
+    const srv = await startGameServer(s.checkout, nodeModules, join(job.workDir, `vite-cache-${s.commit.slice(0, 7)}`));
+    held.servers.push(srv);
+    byCheckout.set(s.checkout, srv.url);
+  }
+  const launched: Launched = await launchBrowser(nodeModules, join(job.workDir, "chromium"));
+  if (held.stopped) await launched.browser.close();
+  mustGoOn(held);
+  held.browser = launched.browser;
+  const drew = { drawing: launched.drawing, renderer: launched.renderer };
+  const checks = await film(job, launched.browser, [byCheckout.get(sides[0].checkout)!, byCheckout.get(sides[1].checkout)!], sides, m);
+  const reason = mismatchText("Before", checks[0]!) ?? mismatchText("After", checks[1]!);
+  if (reason) return { made: false, reason, checks: checks.flat(), ...drew };
+  const caps = captions(factsFromLog(job.log, job.name));
+  const files = await encode(job, launched.browser, caps, m.plan);
+  return { made: true, ...files, seconds: videoSeconds(files.clip), checks: checks.flat(), ...drew };
+}
+
+function logOutcome(job: ClipJob, o: ClipOutcome): void {
+  const checks = o.checks.map((c) => ({ step: c.step, page: c.page, headless: c.headless }));
+  const drew = { drawing: o.drawing, renderer: o.renderer };
+  if (o.made) logFilm(job.log, job.name, "made", { clip: o.clip, title: o.title, seconds: o.seconds, hashesMatched: true, checks, ...drew });
+  else logFilm(job.log, job.name, "not-made", { reason: o.reason, hashesMatched: false, checks, ...drew });
+}
+
+/** Measure, film and cut; the outcome is logged. */
+async function work(job: ClipJob, held: Held): Promise<ClipOutcome> {
+  const sides = await checkouts(job, held);
+  const m = measureBoth(job, ...sides);
+  logFilm(job.log, job.name, "measured", { ...factsOf(job, m), plan: m.plan });
+  const outcome = await shootAndCut(job, sides, m, held);
+  logOutcome(job, outcome);
+  return outcome;
+}
+
+/** Rejects after `seconds`; the returned function cancels the timer. */
+function timeLimit(seconds: number): { expired: Promise<never>; cancel: () => void } {
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<never>((_r, reject) => {
+    timer = setTimeout(() => reject(new Error(`the film took longer than its limit of ${seconds} s and was stopped`)), seconds * 1000);
+  });
+  return { expired, cancel: () => clearTimeout(timer) };
+}
+
+/** Make one before/after clip. The measured facts and the result both go to the run log; it never throws. */
+export async function makeClip(job: ClipJob): Promise<ClipOutcome> {
+  const held: Held = { worktrees: [], servers: [], browser: null, stopped: false };
+  const limit = timeLimit(job.maxSeconds);
+  const running = work(job, held);
+  running.catch(() => {}); // after the time limit its errors are expected
+  try {
+    return await Promise.race([running, limit.expired]);
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    logFilm(job.log, job.name, "failed", { reason });
+    return { made: false, reason, checks: [] };
+  } finally {
+    limit.cancel();
+    held.stopped = true;
+    await release(job, held);
+  }
+}

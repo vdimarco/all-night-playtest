@@ -128,7 +128,7 @@ test("rule 6: buildings removed or shrunk are caught", () => {
 });
 
 const REC: Recording = {
-  format: 1, gameCommit: "1df3b88", seed: 4, night: 1, jobIndex: 0, dt: 1 / 60, style: { name: "on-foot", settings: {} as Recording["style"]["settings"] },
+  format: 2, maths: "fdlibm-1", gameCommit: "1df3b88", seed: 4, night: 1, jobIndex: 0, dt: 1 / 60, style: { name: "on-foot", settings: {} as Recording["style"]["settings"] },
   steps: 1500, inputs: [[500, 1, 0, 0, 0, 0], [400, 0.5, 0.3, 0, 0, 0], [300, 0, -0.2, 0, 0, 1], [300, 1, 0, 0, 0, 0]],
 };
 const BUG: Finding = { rule: "inside-building", step: 1250, time: 20.8, seconds: 0.3, who: "person", position: { x: 1, z: 2 }, detail: "" };

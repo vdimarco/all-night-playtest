@@ -26,7 +26,7 @@ function fakeGame(rec: Recording): Finding[] {
 
 function fakeRecording(inputs: InputRun[]): Recording {
   const steps = inputs.reduce((s, r) => s + r[0], 0);
-  return { format: 1, gameCommit: "fake", seed: 1, night: 1, jobIndex: 0, dt: 1 / 60, style: { name: "fake", settings: {} as Recording["style"]["settings"] }, steps, inputs };
+  return { format: 2, maths: "fdlibm-1", gameCommit: "fake", seed: 1, night: 1, jobIndex: 0, dt: 1 / 60, style: { name: "fake", settings: {} as Recording["style"]["settings"] }, steps, inputs };
 }
 
 const noisy = fakeRecording([

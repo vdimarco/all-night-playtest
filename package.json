@@ -29,7 +29,8 @@
     "shrink": "node src/cli/shrink.ts",
     "judge": "node src/cli/judge.ts",
     "night": "node src/cli/night.ts",
-    "kill-test": "node src/cli/kill-test.ts"
+    "kill-test": "node src/cli/kill-test.ts",
+    "film": "node src/cli/film.ts"
   },
   "dependencies": {
     "@future-agi/omega-core": "^1.9.0",
