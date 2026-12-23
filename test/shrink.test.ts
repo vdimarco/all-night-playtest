@@ -26,7 +26,7 @@ function fakeGame(rec: Recording): Finding[] {
 
 function fakeRecording(inputs: InputRun[]): Recording {
   const steps = inputs.reduce((s, r) => s + r[0], 0);
-  return { format: 1, gameCommit: "fake", seed: 1, night: 1, jobIndex: 0, dt: 1 / 60, style: { name: "fake", settings: {} as Recording["style"]["settings"] }, steps, inputs };
+  return { format: 2, maths: "fdlibm-1", gameCommit: "fake", seed: 1, night: 1, jobIndex: 0, dt: 1 / 60, style: { name: "fake", settings: {} as Recording["style"]["settings"] }, steps, inputs };
 }
 
 const noisy = fakeRecording([
@@ -64,9 +64,15 @@ test("shrinker refuses a finding the recording does not give", () => {
 const GAME = resolve(import.meta.dirname, "../night/game");
 const REC = resolve(import.meta.dirname, "../night/recordings/s4-n1-on-foot-inside-building.json");
 
-/** The saved recording, or the same one found again as the Players test finds it (CI has no night/ folder). */
+/** The saved recording, or the same one found again as the Players test finds it (CI has no night/ folder; an old saved one no longer replays). */
 function seed4Recording(game: LoadedGame): Recording {
-  if (existsSync(REC)) return parseRecording(readFileSync(REC, "utf8"));
+  if (existsSync(REC)) {
+    try {
+      return parseRecording(readFileSync(REC, "utf8"));
+    } catch {
+      // saved by an older version (format 1): find it again below
+    }
+  }
   const found = searchVariants(game, { seed: 4, night: 1, style: "on-foot", variant: 0, tries: 400, want: "inside-building:person" });
   if (!found) throw new Error("no seed 4, night 1 person-inside-building recording");
   return found.result.recording;

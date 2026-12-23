@@ -1,6 +1,6 @@
 import type { LogEntry } from "../log/runLog.ts";
 import { cell } from "./bugs.ts";
-import { field, str } from "./read.ts";
+import { field, filmOf, str } from "./read.ts";
 
 const reason = (e: LogEntry): string => str(field(e, "reason")) ?? "no reason in the log";
 
@@ -44,10 +44,21 @@ function refereeFailures(entries: readonly LogEntry[]): string[] {
   return [...byBug].map(([bug, b]) => `${bug}: the Referee call failed ${b.n} time${b.n === 1 ? "" : "s"} (referee unavailable), last: ${b.last}`);
 }
 
+/** One line for each bug whose film was asked for and not made. */
+function filmGaps(entries: readonly LogEntry[]): string[] {
+  const bugs = [...new Set(entries.flatMap((e) => (e.step === "film" && e.bug ? [e.bug] : [])))];
+  return bugs.flatMap((bug) => {
+    const f = filmOf(entries.filter((e) => e.bug === bug));
+    if (f.made || !f.last) return [];
+    const why = f.last.result === "planned" || !f.why ? "" : `: ${f.why}`;
+    return [`${bug}: the film was not made (${f.last.result}${why})`];
+  });
+}
+
 function notChecked(entries: readonly LogEntry[], cutOff: number): string[] {
   const judged = entries.filter((e) => e.step === "judge");
   const sonar = judged.filter((e) => sonarOf(e) === "not checked").map((e) => `${e.bug}: SonarQube was not checked on the fix (${e.result})`);
-  const films = entries.filter((e) => e.step === "film" && e.result !== "done").map((e) => `${e.bug}: the film was not made (${e.result})`);
+  const films = filmGaps(entries);
   const out = [...sonar, ...films, ...refereeFailures(entries), ...unfinishedRuns(entries)];
   if (!judged.length) out.push("No fix reached the Judge, so no fix was checked, SonarQube included.");
   if (cutOff) out.push(`${cutOff} cut-off log line${cutOff === 1 ? " was" : "s were"} skipped; what ${cutOff === 1 ? "it" : "they"} said is not in this report.`);

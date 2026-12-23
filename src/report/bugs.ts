@@ -1,5 +1,5 @@
 import type { LogEntry } from "../log/runLog.ts";
-import { field, num, ruleOf, str } from "./read.ts";
+import { field, filmOf, num, ruleOf, str } from "./read.ts";
 
 /** What the bug loop writes when a bug is finished. */
 const OUTCOMES = new Set(["committed", "rejected", "already-fixed", "not-a-bug", "needs-v", "out-of-attempts", "set-aside"]);
@@ -92,10 +92,10 @@ function commit(own: readonly LogEntry[]): string {
 }
 
 function film(own: readonly LogEntry[]): string {
-  const f = own.findLast((e) => e.step === "film");
-  if (!f) return "none";
-  const file = str(field(f, "file")) ?? NOT_IN_LOG;
-  return f.result === "done" ? file : `not filmed (${f.result}: ${file})`;
+  const f = filmOf(own);
+  if (f.made) return f.made;
+  if (!f.last) return "none";
+  return `not filmed (${f.last.result}: ${f.why ?? NOT_IN_LOG})`;
 }
 
 export interface BugRow {

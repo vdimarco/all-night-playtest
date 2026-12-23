@@ -1,15 +1,21 @@
+import { MATHS_VERSION } from "../game/math.ts";
+
+export { MATHS_VERSION };
 import type { PlayerInput } from "../game/types.ts";
 import { type StyleSettings, validateSettings } from "../players/settings.ts";
-import { freshNumber, rebuilt } from "../safety/fresh.ts";
+import { freshNumber, NAME_RE, rebuilt } from "../safety/fresh.ts";
 import { COMMIT_RE } from "../safety/programs.ts";
 
-export const FORMAT_VERSION = 1;
+/** 2: played with the same-everywhere maths of src/game/math.ts, named in `maths`. */
+export const FORMAT_VERSION = 2;
 
 /** One run of equal inputs: [steps, throttle, steer, handbrake, swap, exit], flags as 0 or 1. */
 export type InputRun = [number, number, number, 0 | 1, 0 | 1, 0 | 1];
 
 export interface Recording {
   format: number;
+  /** The maths the game was played with (MATHS_VERSION). */
+  maths: string;
   gameCommit: string;
   seed: number;
   night: number;
@@ -126,6 +132,16 @@ const HEX = "0123456789abcdef";
 const flagOf = (f: 0 | 1): 0 | 1 => (f === 1 ? 1 : 0);
 const freshRun = (r: InputRun): InputRun => [freshNumber(r[0])!, freshNumber(r[1])!, freshNumber(r[2])!, flagOf(r[3]), flagOf(r[4]), flagOf(r[5])];
 
+/** Format 1, another format, or other maths: refused, naming only checked values. */
+function checkVersions(r: Partial<Recording>): void {
+  if (r.format === 1) throw new Error("recording format 1 was played with the engine's own Math functions and no longer replays exactly; play it again with this version");
+  if (r.format !== FORMAT_VERSION) throw new Error(`recording format ${freshNumber(r.format) ?? "missing"} is not ${FORMAT_VERSION}`);
+  if (r.maths !== MATHS_VERSION) {
+    const maths = rebuilt(r.maths, NAME_RE) ?? "missing or not a name";
+    throw new Error(`recording maths ${maths} is not ${MATHS_VERSION}; it no longer replays exactly`);
+  }
+}
+
 /**
  * Check a parsed file is a recording this version can play. Throws with the reason when not.
  * The recording is built anew from the checked fields, so what is printed from it is
@@ -133,7 +149,7 @@ const freshRun = (r: InputRun): InputRun => [freshNumber(r[0])!, freshNumber(r[1
  */
 export function parseRecording(text: string): Recording {
   const r = JSON.parse(text) as Partial<Recording>;
-  if (r.format !== FORMAT_VERSION) throw new Error(`recording format ${freshNumber(r.format) ?? "missing"} is not ${FORMAT_VERSION}`);
+  checkVersions(r);
   const [seed, night, jobIndex, dt, steps] = (["seed", "night", "jobIndex", "dt", "steps"] as const).map((k) => numberField(r, k)) as [number, number, number, number, number];
   const gameCommit = commitField(r.gameCommit);
   const name = rebuilt(r.style?.name, STYLE_NAME_RE);
@@ -143,5 +159,5 @@ export function parseRecording(text: string): Recording {
   const inputs = r.inputs.map(freshRun);
   const total = inputs.reduce((sum, run) => sum + run[0], 0);
   if (total !== steps) throw new Error(`recording has ${total} input steps but says ${steps}`);
-  return { format: FORMAT_VERSION, gameCommit, seed, night, jobIndex, dt, style: { name, settings: r.style.settings }, steps, inputs };
+  return { format: FORMAT_VERSION, maths: MATHS_VERSION, gameCommit, seed, night, jobIndex, dt, style: { name, settings: r.style.settings }, steps, inputs };
 }

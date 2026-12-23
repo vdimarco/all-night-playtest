@@ -6,7 +6,7 @@ import { coachFor, savedStyles } from "../coach/night.ts";
 import { claudeProvider } from "../referee/claudeProvider.ts";
 import { agentReferee } from "../referee/referee.ts";
 import { BugQueue } from "../bugs/queue.ts";
-import { appendLog, readLog, startHeartbeat } from "../log/runLog.ts";
+import { type LogEntry, appendLog, readLog, startHeartbeat } from "../log/runLog.ts";
 import { BugLoop, removeWorktrees } from "./bugLoop.ts";
 import type { NightContext } from "./bugSteps.ts";
 import { type RunFiles, runFiles } from "./files.ts";
@@ -16,7 +16,8 @@ import { projectPath } from "../safety/paths.ts";
 import { takeLock } from "./lock.ts";
 import { Players, playedSoFar } from "./players.ts";
 import { type NightSettings, loadSettings } from "./settings.ts";
-import { simpleFilmCrew } from "./steps/film.ts";
+import { loadFilmSettings } from "../film/settings.ts";
+import { type NightFilms, finishFilms, nightFilms, redoFilms } from "./steps/film.ts";
 import { simpleJudge } from "./steps/judge.ts";
 import { simpleReferee } from "./steps/referee.ts";
 import { LOG, type NightInfo, openNight } from "./tally.ts";
@@ -31,6 +32,14 @@ export interface NightOptions {
   stop: AbortSignal;
   /** Heartbeat interval; a minute unless a test asks for less. */
   heartbeatMs?: number;
+}
+
+/** The night's film crew from the settings' "film" part; after a restart the films not made yet are asked for again. */
+function filmsOf(o: NightOptions, settings: NightSettings, files: RunFiles, entries: readonly LogEntry[]): NightFilms {
+  const films = nightFilms({ runDir: files.dir, gameDir: settings.game.dir, log: files.log, film: loadFilmSettings(o.settingsFile), stop: o.stop });
+  const redo = redoFilms(films, files.dir, entries);
+  if (redo.length) appendLog(files.log, { step: "film", result: "resume", data: { bugs: redo } });
+  return films;
 }
 
 /** Why an orderly night ended. Only "signal" leaves the night open, so the same command continues it. */
@@ -127,7 +136,8 @@ export async function runNight(o: NightOptions): Promise<StopReason> {
     repo.useNightBranch(branch, settings.game.baseCommit);
     await repo.addExcludes();
     const provider = providerOf(settings, files);
-    const ctx: NightContext = { settings, files, repo, branch, night, ...crewOf(settings, provider), film: simpleFilmCrew, stop: o.stop };
+    const films = filmsOf(o, settings, files, readLog(files.log).entries);
+    const ctx: NightContext = { settings, files, repo, branch, night, ...crewOf(settings, provider), film: films.crew, stop: o.stop };
     const flows = new BugWorkflows(ctx, files.runs);
     await cleanWorktrees(ctx, flows);
     const entries = readLog(files.log).entries;
@@ -138,6 +148,8 @@ export async function runNight(o: NightOptions): Promise<StopReason> {
     const stopCoach = coachFor({ settings, files, night, provider, queue, players: p, saved: saved.extraStyles }).start(until, o.stop, () => p.done);
     const [, loopEnd] = await Promise.all([p.run(until, o.stop), new BugLoop(ctx, queue, flows).run(until, o.stop, () => p.done)]).finally(stopCoach);
     const reason: StopReason = o.stop.aborted ? "signal" : Date.now() >= until ? "time-over" : loopEnd;
+    // Films running at the end get up to their own limit; then the night's film is joined, unless the night goes on.
+    await finishFilms(films, files.dir, files.log, reason !== "signal");
     appendLog(files.log, { step: LOG.night, result: "stop", data: { reason, nights: p.played } });
     return reason;
   } finally {

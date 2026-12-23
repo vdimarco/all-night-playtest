@@ -6,7 +6,7 @@ import { join } from "node:path";
 const SYSTEM_DIRS = ["/usr/bin", "/bin", "/usr/local/bin"] as const;
 
 /** Programs the tool starts, each looked up by name in the fixed folders. */
-export type Program = "git" | "env";
+export type Program = "git" | "env" | "chromium" | "ffmpeg" | "ffprobe" | "taskset";
 
 function isExecutable(p: string): boolean {
   try {
@@ -42,7 +42,7 @@ export function fixerProgramPath(name: FixerProgram): string {
 export const COMMIT_RE = /^[0-9a-f]{7,40}$/;
 const BRANCH_RE = /^playtest\/\d{4}-\d{2}-\d{2}(-B\d{3,6}(r\d{1,2})?)?$/;
 /** A bug, or a later round of one: B001, B001r2. */
-const BUG_RE = /^B\d{3,6}(r\d{1,2})?$/;
+export const BUG_RE = /^B\d{3,6}(r\d{1,2})?$/;
 
 function checked(re: RegExp, what: string, value: unknown): string {
   if (typeof value !== "string" || !re.test(value)) throw new Error(`not a valid ${what}`);

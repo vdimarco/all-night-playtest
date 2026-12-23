@@ -30,5 +30,6 @@
     "judgeVariations": 50,
     "judgeWorkers": 4
   },
-  "coach": { "coach": "agent", "afterNights": 4000, "perNight": 12 }
+  "coach": { "coach": "agent", "afterNights": 4000, "perNight": 12 },
+  "film": { "crew": "browser", "minutesPerBug": 10, "quality": 2 }
 }

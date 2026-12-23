@@ -76,6 +76,8 @@ export function makeScratch(o: ScratchOptions): Scratch {
     bugPollSeconds: 1,
     // The stand-in Fixer's edit is not a real fix, so the kill test uses the simple Judge and Referee (no model call).
     crew: { judge: "simple", referee: "simple" },
+    // No browser in the kill test: only the film plan is written.
+    film: { crew: "off" },
   };
   const settingsFile = join(dir, "settings.json");
   writeFileSync(settingsFile, JSON.stringify(settings, null, 2));

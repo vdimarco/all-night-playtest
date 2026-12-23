@@ -16,7 +16,7 @@ import { Players } from "../src/night/players.ts";
 import { logCrash } from "../src/night/runNight.ts";
 import { openNight } from "../src/night/tally.ts";
 import type { BugWorkflows } from "../src/night/workflow.ts";
-import { type InputRun, type Recording, expandInputs } from "../src/record/recording.ts";
+import { FORMAT_VERSION, type InputRun, MATHS_VERSION, type Recording, expandInputs } from "../src/record/recording.ts";
 import type { Finding } from "../src/rules/types.ts";
 import { PROJECT_ROOT } from "../src/safety/paths.ts";
 import { commonSteps } from "../src/shrink/checkpoints.ts";
@@ -73,7 +73,7 @@ function walk(rec: Recording): Finding[] {
 }
 
 const recOf = (inputs: InputRun[]): Recording => ({
-  format: 1, gameCommit: "fake", seed: 1, night: 1, jobIndex: 0, dt: 1 / 60, style: { name: "fake", settings: {} as Recording["style"]["settings"] },
+  format: FORMAT_VERSION, maths: MATHS_VERSION, gameCommit: "fake", seed: 1, night: 1, jobIndex: 0, dt: 1 / 60, style: { name: "fake", settings: {} as Recording["style"]["settings"] },
   steps: inputs.reduce((s, r) => s + r[0], 0), inputs,
 });
 

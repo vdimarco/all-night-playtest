@@ -28,6 +28,15 @@ export function ruleOf(e: LogEntry): string | null {
   return str(field(e, "rule")) ?? str(field(e, "key"))?.split(":")[0] ?? null;
 }
 
+/** A bug's film from its log lines: the clip when one was made, else the last film line and what it says. */
+export function filmOf(own: readonly LogEntry[]): { made: string | null; last: LogEntry | undefined; why: string | null } {
+  const films = own.filter((e) => e.step === "film");
+  const made = films.findLast((e) => e.result === "made" || e.result === "done");
+  const last = films.findLast((e) => e.result !== "measured");
+  const why = str(field(last, "reason")) ?? str(field(last, "file"));
+  return { made: made ? (str(field(made, "clip")) ?? str(field(made, "file")) ?? "not in the log") : null, last, why };
+}
+
 /** Counts in a Record field, such as perStyle; only whole numbers are kept. */
 export function counts(v: unknown): [string, number][] {
   if (typeof v !== "object" || v === null) return [];
