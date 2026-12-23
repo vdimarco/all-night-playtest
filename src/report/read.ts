@@ -1,4 +1,6 @@
+import { isAbsolute, relative, sep } from "node:path";
 import type { LogEntry } from "../log/runLog.ts";
+import { PROJECT_ROOT, isInside } from "../safety/paths.ts";
 
 /** Small readers for the loosely typed data of a log line. Anything of another type is "not in the log". */
 export const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -28,13 +30,20 @@ export function ruleOf(e: LogEntry): string | null {
   return str(field(e, "rule")) ?? str(field(e, "key"))?.split(":")[0] ?? null;
 }
 
+/** An absolute path inside the project folder, shown relative to it (with /); anything else as it is. */
+export function shownPath(p: string, root: string = PROJECT_ROOT): string {
+  if (!isAbsolute(p) || !isInside(root, p)) return p;
+  return relative(root, p).split(sep).join("/") || ".";
+}
+
 /** A bug's film from its log lines: the clip when one was made, else the last film line and what it says. */
 export function filmOf(own: readonly LogEntry[]): { made: string | null; last: LogEntry | undefined; why: string | null } {
   const films = own.filter((e) => e.step === "film");
   const made = films.findLast((e) => e.result === "made" || e.result === "done");
   const last = films.findLast((e) => e.result !== "measured");
   const why = str(field(last, "reason")) ?? str(field(last, "file"));
-  return { made: made ? (str(field(made, "clip")) ?? str(field(made, "file")) ?? "not in the log") : null, last, why };
+  const clip = made ? (str(field(made, "clip")) ?? str(field(made, "file"))) : null;
+  return { made: made ? (clip === null ? "not in the log" : shownPath(clip)) : null, last, why: why === null ? null : shownPath(why) };
 }
 
 /** Counts in a Record field, such as perStyle; only whole numbers are kept. */

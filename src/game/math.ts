@@ -28,11 +28,14 @@
 export const MATHS_VERSION = "fdlibm-1";
 
 const sqrt = globalThis.Math.sqrt;
+const trunc = globalThis.Math.trunc;
 
 // --- Bit access -------------------------------------------------------------
 
 const f64 = new Float64Array(1);
 const u32 = new Uint32Array(f64.buffer);
+/** The same words read as signed 32-bit integers. */
+const i32 = new Int32Array(f64.buffer);
 f64[0] = 1;
 const HI = u32[1] === 0x3ff00000 ? 1 : 0;
 const LO = 1 - HI;
@@ -40,7 +43,7 @@ const LO = 1 - HI;
 /** The high 32 bits, signed, as fdlibm's __HI. */
 function hi(x: number): number {
   f64[0] = x;
-  return u32[HI]! | 0;
+  return i32[HI]!;
 }
 
 /** The low 32 bits, unsigned, as fdlibm's __LO. */
@@ -67,7 +70,7 @@ const S4 = 2.75573137070700676789e-6, S5 = -2.50507602534068634195e-8, S6 = 1.58
 /** sin(x + y), |x| <= π/4, y the tail of x; iy = 0 when y is 0. */
 function kSin(x: number, y: number, iy: number): number {
   const ix = hi(x) & 0x7fffffff;
-  if (ix < 0x3e400000 && (x | 0) === 0) return x;
+  if (ix < 0x3e400000 && trunc(x) === 0) return x;
   const z = x * x;
   const v = z * x;
   const r = S2 + z * (S3 + z * (S4 + z * (S5 + z * S6)));
@@ -81,7 +84,7 @@ const C4 = -2.75573143513906633035e-7, C5 = 2.08757232129817482790e-9, C6 = -1.1
 /** cos(x + y), |x| <= π/4. */
 function kCos(x: number, y: number): number {
   const ix = hi(x) & 0x7fffffff;
-  if (ix < 0x3e400000 && (x | 0) === 0) return 1;
+  if (ix < 0x3e400000 && trunc(x) === 0) return 1;
   const z = x * x;
   const r = z * (C1 + z * (C2 + z * (C3 + z * (C4 + z * (C5 + z * C6)))));
   if (ix < 0x3fd33333) return 1 - (0.5 * z - (z * r - x * y));
@@ -113,7 +116,7 @@ function negInverse(x: number, r: number): number {
 function kTan(x: number, y: number, iy: number): number {
   const hx = hi(x);
   const ix = hx & 0x7fffffff;
-  if (ix < 0x3e300000 && (x | 0) === 0) {
+  if (ix < 0x3e300000 && trunc(x) === 0) {
     if (((ix | lo(x)) | (iy + 1)) === 0) return 1 / fabs(x);
     return iy === 1 ? x : negInverse(x, y);
   }
@@ -183,7 +186,7 @@ function refine(r: number, fn: number, j: number, w: number): [number, number] {
 
 function remMedium(x: number, hx: number, ix: number): number {
   const t = fabs(x);
-  const n = (t * INVPIO2 + 0.5) | 0;
+  const n = trunc(t * INVPIO2 + 0.5);
   const fn = n;
   const [r, w] = refine(t - fn * PIO2_1, fn, ix >> 20, fn * PIO2_1T);
   REM[0] = r - w;
@@ -259,7 +262,7 @@ function remPio2(x: number): number {
 export function sin(x: number): number {
   const ix = hi(x) & 0x7fffffff;
   if (ix <= 0x3fe921fb) return kSin(x, 0, 0);
-  if (ix >= 0x7ff00000) return x - x;
+  if (ix >= 0x7ff00000) return Number.NaN;
   const n = remPio2(x) & 3;
   const [a, b] = REM as [number, number];
   if (n === 0) return kSin(a, b, 1);
@@ -271,7 +274,7 @@ export function sin(x: number): number {
 export function cos(x: number): number {
   const ix = hi(x) & 0x7fffffff;
   if (ix <= 0x3fe921fb) return kCos(x, 0);
-  if (ix >= 0x7ff00000) return x - x;
+  if (ix >= 0x7ff00000) return Number.NaN;
   const n = remPio2(x) & 3;
   const [a, b] = REM as [number, number];
   if (n === 0) return kCos(a, b);
@@ -283,7 +286,7 @@ export function cos(x: number): number {
 export function tan(x: number): number {
   const ix = hi(x) & 0x7fffffff;
   if (ix <= 0x3fe921fb) return kTan(x, 0, 1);
-  if (ix >= 0x7ff00000) return x - x;
+  if (ix >= 0x7ff00000) return Number.NaN;
   const n = remPio2(x);
   return kTan(REM[0]!, REM[1]!, 1 - ((n & 1) << 1));
 }
@@ -308,7 +311,7 @@ export function atan(x: number): number {
   const hx = hi(x);
   const ix = hx & 0x7fffffff;
   if (ix >= 0x44100000) {
-    if (x !== x) return x + x;
+    if (Number.isNaN(x)) return x + x;
     return hx > 0 ? ATANHI[3] + ATANLO[3] : -ATANHI[3] - ATANLO[3];
   }
   let id = -1;
@@ -327,7 +330,7 @@ export function atan(x: number): number {
 }
 
 const PI = 3.1415926535897931160, PI_O_2 = 1.5707963267948965580, PI_O_4 = 7.8539816339744827900e-1;
-const PI_LO = 1.2246467991473531772e-16;
+const PI_LO = 1.2246467991473532e-16;
 
 /** atan2 when x or y is zero or infinite; m is the quadrant code. */
 function atan2Edge(y: number, x: number, m: number): number | null {
@@ -343,7 +346,7 @@ function atan2Edge(y: number, x: number, m: number): number | null {
 }
 
 export function atan2(y: number, x: number): number {
-  if (x !== x || y !== y) return x + y;
+  if (Number.isNaN(x) || Number.isNaN(y)) return x + y;
   if (x === 1) return atan(y);
   const hx = hi(x), hy = hi(y);
   const m = ((hy >> 31) & 1) | ((hx >> 30) & 2);
@@ -379,7 +382,7 @@ export function asin(x: number): number {
   const ix = hx & 0x7fffffff;
   if (ix >= 0x3ff00000) {
     if (((ix - 0x3ff00000) | lo(x)) === 0) return x * PIO2_HI + x * PIO2_LO;
-    return (x - x) / (x - x);
+    return Number.NaN; // |x| > 1, or NaN
   }
   if (ix < 0x3fe00000) return ix < 0x3e400000 ? x : x + x * pq(x * x);
   const t = (1 - fabs(x)) * 0.5;
@@ -401,7 +404,7 @@ export function acos(x: number): number {
   const ix = hx & 0x7fffffff;
   if (ix >= 0x3ff00000) {
     if (((ix - 0x3ff00000) | lo(x)) === 0) return hx > 0 ? 0 : PI + 2 * PIO2_LO;
-    return (x - x) / (x - x);
+    return Number.NaN; // |x| > 1, or NaN
   }
   if (ix < 0x3fe00000) {
     if (ix <= 0x3c600000) return PIO2_HI + PIO2_LO;
@@ -436,7 +439,7 @@ function expFinite(x: number, hx: number, neg: boolean): number {
       h = x - k * LN2_HI;
       l = k * LN2_LO;
     } else {
-      k = (INVLN2 * x + (neg ? -0.5 : 0.5)) | 0;
+      k = trunc(INVLN2 * x + (neg ? -0.5 : 0.5));
       h = x - k * LN2_HI;
       l = k * LN2_LO;
     }
@@ -456,7 +459,7 @@ export function exp(x: number): number {
   const hx = hi(x) & 0x7fffffff;
   const neg = hi(x) < 0;
   if (hx >= 0x40862e42) {
-    if (x !== x) return x + x;
+    if (Number.isNaN(x)) return x + x;
     if (hx >= 0x7ff00000) return neg ? 0 : x;
     if (x > O_THRESHOLD) return Infinity;
     if (x < U_THRESHOLD) return 0;
@@ -471,7 +474,7 @@ const LG4 = 2.222219843214978396e-1, LG5 = 1.818357216161805012e-1, LG6 = 1.5313
 /** log(1 + f) for f near 0 (|f| < 2^-20), plus k·ln2. */
 function logTiny(f: number, k: number): number {
   if (f === 0) return k === 0 ? 0 : k * LN2_HI + k * LN2_LO;
-  const r = f * f * (0.5 - 0.33333333333333333 * f);
+  const r = f * f * (0.5 - 0.3333333333333333 * f);
   return k === 0 ? f - r : k * LN2_HI - (r - k * LN2_LO - f);
 }
 
@@ -497,7 +500,8 @@ export function log(x: number): number {
   let k = 0;
   if (hx < 0x00100000) {
     if (((hx & 0x7fffffff) | lo(x)) === 0) return -Infinity;
-    if (hx < 0 || x !== x) return (x - x) / 0;
+    // A negative x (NaN with the sign bit included); a NaN with the sign bit clear has hx >= 0x7ff00000.
+    if (hx < 0) return Number.NaN;
     k -= 54;
     x *= TWO54;
     hx = hi(x);
@@ -525,10 +529,10 @@ export function hypot(...values: number[]): number {
   for (const v of values) {
     const a = fabs(+v);
     if (a === Infinity) return Infinity;
-    if (a !== a) nan = true;
+    if (Number.isNaN(a)) nan = true;
     else if (a > max) max = a;
   }
-  if (nan) return NaN;
+  if (nan) return Number.NaN;
   if (max === 0) return 0;
   const scale = max > 1e150 ? SMALL : max < 1e-150 ? BIG : 1;
   let sum = 0;

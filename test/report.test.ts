@@ -156,6 +156,24 @@ test("film.crew off: the film is planned, and npm run film later adds the clip t
   assert.match(after, /Of 1 film asked for, 1 was made\./);
 });
 
+test("clip paths in the log are absolute; the report shows them relative to the project folder", () => {
+  const dir = scratch();
+  const file = join(dir, "run-log.jsonl");
+  const plan = join(PROJECT_ROOT, "night/bugs/B002/film-plan.json");
+  writeFileSync(file, [
+    line({ time: "2026-12-22T00:00:00.000Z", pid: 41, step: "night", result: "start", data: {} }),
+    line({ time: "2026-12-22T00:01:00.000Z", pid: 41, step: "find", result: "new", bug: "B001", data: { rule: "stuck", seed: 1, night: 1, style: "careful" } }),
+    line({ time: "2026-12-22T00:01:30.000Z", pid: 41, step: "find", result: "new", bug: "B002", data: { rule: "jump", seed: 2, night: 1, style: "careful" } }),
+    line({ time: "2026-12-22T00:02:00.000Z", pid: 51, step: "film", result: "made", bug: "B001", data: { name: "B001", clip: join(PROJECT_ROOT, "night/film/B001-clip.mp4") } }),
+    line({ time: "2026-12-22T00:02:30.000Z", pid: 41, step: "film", result: "failed", bug: "B002", data: { file: plan } }),
+  ].join(""));
+  const r = buildReport(readLog(file));
+  assert.match(rowOf(r, "B001"), /\| night\/film\/B001-clip\.mp4 \|$/);
+  assert.match(rowOf(r, "B002"), /\| not filmed \(failed: night\/bugs\/B002\/film-plan\.json\) \|$/);
+  assert.match(r, /- B002: the film was not made \(failed: night\/bugs\/B002\/film-plan\.json\)/);
+  assert.ok(!r.includes(PROJECT_ROOT), "no absolute project path in the report");
+});
+
 test("a run that crashed and was not restarted says so", () => {
   const dir = scratch();
   const file = join(dir, "run-log.jsonl");

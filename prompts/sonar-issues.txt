@@ -1,17 +1,25 @@
-CODE_SMELL MAJOR typescript:S8786 src/coach/answer.ts:42 Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.
-BUG CRITICAL typescript:S2871 test/fixtures/fake-tirion.ts:47 Provide a compare function that depends on "String.localeCompare", to reliably sort elements alphabetically.
-VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:64 Path Traversal via faulty LLM-supplied CLI arguments
-CODE_SMELL MAJOR typescript:S8786 src/referee/referee.ts:46 Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.
-BUG CRITICAL typescript:S2871 src/referee/referee.ts:55 Provide a compare function that depends on "String.localeCompare", to reliably sort elements alphabetically.
-CODE_SMELL MAJOR typescript:S8786 src/night/fixer.ts:82 Simplify this regular expression to reduce its runtime, as it has super-linear performance due to backtracking.
-CODE_SMELL MINOR typescript:S7737 src/killtest/scenario.ts:94 Do not use an object literal as default for parameter `seen`.
-VULNERABILITY MAJOR tssecurity:S8707 src/safety/paths.ts:9 Path Traversal via faulty LLM-supplied CLI arguments
-VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:42 Path Traversal via faulty LLM-supplied CLI arguments
-VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:46 Path Traversal via faulty LLM-supplied CLI arguments
-VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:60 Path Traversal via faulty LLM-supplied CLI arguments
-VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:66 Path Traversal via faulty LLM-supplied CLI arguments
-VULNERABILITY MAJOR tssecurity:S8707 test/fixtures/fake-tirion.ts:67 Path Traversal via faulty LLM-supplied CLI arguments
-BUG CRITICAL typescript:S2871 src/bugs/situation.ts:42 Provide a compare function to avoid sorting elements alphabetically.
-VULNERABILITY CRITICAL tssecurity:S8689 src/cli/shrink.ts:37 Sensitive Data Disclosure via logs
-VULNERABILITY CRITICAL tssecurity:S8689 src/cli/replay.ts:18 Sensitive Data Disclosure via logs
-VULNERABILITY CRITICAL tssecurity:S8689 src/cli/replay.ts:23 Sensitive Data Disclosure via logs
+CODE_SMELL MAJOR typescript:S7767 src/game/math.ts:43 Use `Math.trunc` instead of `| 0`.
+CODE_SMELL MAJOR typescript:S7767 src/game/math.ts:70 Use `Math.trunc` instead of `| 0`.
+CODE_SMELL MAJOR typescript:S7767 src/game/math.ts:84 Use `Math.trunc` instead of `| 0`.
+CODE_SMELL MAJOR typescript:S7767 src/game/math.ts:116 Use `Math.trunc` instead of `| 0`.
+CODE_SMELL MAJOR typescript:S7767 src/game/math.ts:186 Use `Math.trunc` instead of `| 0`.
+BUG MAJOR typescript:S1764 src/game/math.ts:262 Correct one of the identical sub-expressions on both sides of operator "-"
+BUG MAJOR typescript:S1764 src/game/math.ts:274 Correct one of the identical sub-expressions on both sides of operator "-"
+BUG MAJOR typescript:S1764 src/game/math.ts:286 Correct one of the identical sub-expressions on both sides of operator "-"
+CODE_SMELL MAJOR typescript:S6679 src/game/math.ts:311 Use 'Number.isNaN()' to check for 'NaN' value
+BUG MAJOR typescript:S6534 src/game/math.ts:330 This number literal will lose precision at runtime.
+CODE_SMELL MAJOR typescript:S6679 src/game/math.ts:346 Use 'Number.isNaN()' to check for 'NaN' value
+CODE_SMELL MAJOR typescript:S6679 src/game/math.ts:346 Use 'Number.isNaN()' to check for 'NaN' value
+BUG MAJOR typescript:S1764 src/game/math.ts:382 Correct one of the identical sub-expressions on both sides of operator "-"
+BUG MAJOR typescript:S1764 src/game/math.ts:382 Correct one of the identical sub-expressions on both sides of operator "/"
+BUG MAJOR typescript:S1764 src/game/math.ts:382 Correct one of the identical sub-expressions on both sides of operator "-"
+BUG MAJOR typescript:S1764 src/game/math.ts:404 Correct one of the identical sub-expressions on both sides of operator "-"
+BUG MAJOR typescript:S1764 src/game/math.ts:404 Correct one of the identical sub-expressions on both sides of operator "/"
+BUG MAJOR typescript:S1764 src/game/math.ts:404 Correct one of the identical sub-expressions on both sides of operator "-"
+CODE_SMELL MAJOR typescript:S7767 src/game/math.ts:439 Use `Math.trunc` instead of `| 0`.
+CODE_SMELL MAJOR typescript:S6679 src/game/math.ts:459 Use 'Number.isNaN()' to check for 'NaN' value
+BUG MAJOR typescript:S6534 src/game/math.ts:474 This number literal will lose precision at runtime.
+CODE_SMELL MAJOR typescript:S6679 src/game/math.ts:500 Use 'Number.isNaN()' to check for 'NaN' value
+BUG MAJOR typescript:S1764 src/game/math.ts:500 Correct one of the identical sub-expressions on both sides of operator "-"
+CODE_SMELL MAJOR typescript:S6679 src/game/math.ts:528 Use 'Number.isNaN()' to check for 'NaN' value
+CODE_SMELL MINOR typescript:S7773 src/game/math.ts:531 Prefer `Number.NaN` over `NaN`.
