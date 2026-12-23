@@ -12,3 +12,5 @@ Prompt 10 of 10 from SPEC.md: the README. Short, plain words, for a contest judg
 Link SPEC.md, the prompts folder, the license and the SonarQube Cloud project (https://sonarcloud.io/project/overview?id=vdimarco_all-night-playtest).
 
 Do not commit or push. End with `npm run check` and check that every command in the README really exists in package.json.
+
+Notes: the night runs from a second clean clone, so that work on the main copy cannot disturb it. ops/all-night-playtest.service (the systemd user service) and one line in test/film.test.ts were written by Claude; so were SPEC.md, prompts/, and the settings of the .gitignore line for /night/. There is no finished run yet: leave one marked gap, "RESULTS GO HERE", for the example and the numbers. Explain in one paragraph why the game runs on its own maths functions (Node and Chromium give different last digits for sin, cos, atan2 and exp, so a filmed replay drifted from the measured one). List the prompts folder as the record of how Tirion was used, including the follow-ups that real test runs made necessary.

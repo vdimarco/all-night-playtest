@@ -10,7 +10,9 @@ import { type ClipPlan, clipPlan, slowSpan } from "./clipPlan.ts";
 import { FPS, clipArgs, runFfmpeg, titleArgs, videoSeconds } from "./ffmpeg.ts";
 import { factsFromLog, logFilm } from "./filmLog.ts";
 import { type Measured, measure, paddedRecording } from "./measure.ts";
-import { SAVE_KEY } from "./pageControl.ts";
+import { type Tower, bugCamera, thingOf } from "./camera.ts";
+import { type FilmView, SAVE_KEY } from "./pageControl.ts";
+import type { Body } from "../world/frame.ts";
 import { type HashCheck, mismatchText } from "./pageHash.ts";
 import { recordSide } from "./side.ts";
 import { type ExampleLine, chooseSource } from "./source.ts";
@@ -82,6 +84,29 @@ interface Measurement {
   plan: ClipPlan;
   before: Measured;
   after: Measured;
+  /** The film's camera and marks for the before and the after side: the same camera, spot and car on both. */
+  views: [FilmView, FilmView];
+}
+
+/** The game's buildings with their heights, for the camera's line of sight. */
+const towersOf = (game: LoadedGame, seed: number): Tower[] => game.module.generateCity(seed).buildings.map((b) => ({ rect: b.rect, height: b.height }));
+
+/** Ring size round a body: a car's capsule or a person, with a little room, m. */
+const ringRadius = (b: Body | null): number => (b ? b.radius + b.half + 0.8 : 3);
+
+/**
+ * The film's view, picture only. A bug of a car that is not the player's gets a still
+ * camera behind and above that car, looking at the spot of the bug; a bug of the player
+ * keeps the page's own camera. The thing is ringed from a second before the bug to the
+ * end of the slow part, and on the before side of a jump a ghost ring shows where it was
+ * one step earlier.
+ */
+function viewsOf(f: Finding, body: Body | null, plan: ClipPlan, towers: () => Tower[]): [FilmView, FilmView] {
+  const thing = thingOf(f.who);
+  const camera = thing.kind === "player" || !body ? null : bugCamera(f.position, body.heading, towers(), [body.pos]);
+  const mark = { thing, radius: ringRadius(body), from: plan.markFrom, to: plan.markTo };
+  const ghost = f.rule === "jump" ? { x: f.position.x, z: f.position.z, from: f.step, to: plan.markTo } : null;
+  return [{ camera, mark, ghost }, { camera, mark, ghost: null }];
 }
 
 /** Headless first: where the bug is on the old version, then hashes at the check steps on both. */
@@ -90,13 +115,16 @@ function measureBoth(job: ClipJob, a: Side, b: Side): Measurement {
   const first = measure(rec, a.game, job.want);
   if (!first.finding) throw new Error(`the old version ${a.commit.slice(0, 7)} does not show the bug with these presses`);
   const steps = Math.min(first.steps, measure(rec, b.game, first.finding).steps);
-  const plan = clipPlan(first.finding.step, steps, rec.dt);
-  return { plan, before: measure(rec, a.game, first.finding, plan.checks), after: measure(rec, b.game, first.finding, plan.checks) };
+  const plan = clipPlan(first.finding.step, steps, rec.dt, first.finding.rule === "jump");
+  const before = measure(rec, a.game, first.finding, plan.checks);
+  const after = measure(rec, b.game, first.finding, plan.checks);
+  const views = viewsOf(first.finding, before.body, plan, () => towersOf(a.game, rec.seed));
+  return { plan, before, after, views };
 }
 
 const sideFact = (commit: string, m: Measured): SideFact => ({
   commit,
-  finding: m.finding ? { step: m.finding.step, time: m.finding.time, seconds: m.finding.seconds } : null,
+  finding: m.finding ? { step: m.finding.step, time: m.finding.time, seconds: m.finding.seconds, detail: m.finding.detail } : null,
 });
 
 function factsOf(job: ClipJob, m: Measurement, source: FilmSource): FilmFacts {
@@ -120,7 +148,7 @@ async function film(job: ClipJob, browser: PwBrowser, urls: [string, string], si
   const pagePlan = { saveKey: SAVE_KEY, night: r.night, jobIndex: r.jobIndex, dt: r.dt, inputs: paddedRecording(r).inputs };
   const out: HashCheck[][] = [];
   for (const [k, side] of sides.entries()) {
-    const page = await openGamePage(browser, urls[k]!, pagePlan, r.seed, job.quality);
+    const page = await openGamePage(browser, urls[k]!, { ...pagePlan, view: m.views[k === 0 ? 0 : 1] }, r.seed, job.quality);
     try {
       const headless = (k === 0 ? m.before : m.after).hashes;
       out.push(await recordSide({ page, plan: m.plan, mod: side.game.module, dt: r.dt, headless, framesDir: join(job.workDir, `${job.name}-frames-${k}`) }));
@@ -207,7 +235,8 @@ async function work(job: ClipJob, held: Held): Promise<ClipOutcome> {
   const filmed: ClipJob = { ...job, recording: chosen.recording, want: chosen.want, recordingFile: chosen.file ?? job.recordingFile };
   const m = measureBoth(filmed, ...sides);
   const which = { filmed: SOURCE_WORDS[chosen.source], recording: filmed.recordingFile };
-  logFilm(job.log, job.name, "measured", { ...factsOf(filmed, m, chosen.source), ...which, plan: m.plan });
+  const view = { camera: m.views[0].camera, mark: m.views[0].mark };
+  logFilm(job.log, job.name, "measured", { ...factsOf(filmed, m, chosen.source), ...which, plan: m.plan, view });
   const outcome = await shootAndCut(filmed, sides, m, held);
   logOutcome(job, outcome);
   return outcome;

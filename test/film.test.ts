@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FIXER_LINE_MAX, type FilmFacts, captions, clock, factText, fixerLine, whoWords } from "../src/film/captions.ts";
+import { FIXER_LINE_MAX, type FilmFacts, captions, clock, factText, fixerLines, jumpMetres, measuredSentence, whoWords } from "../src/film/captions.ts";
+import { titleHtml } from "../src/film/cards.ts";
+import { CAMERA, bugCamera, focusWho, lineHitsTower, thingOf } from "../src/film/camera.ts";
 import { clipPlan, frameCount, repeatsOf, slowSpan } from "../src/film/clipPlan.ts";
 import { clipArgs } from "../src/film/ffmpeg.ts";
-import { type PageWindow, SAVE_KEY, installPageControl, pageControlScript, parseSnapshot } from "../src/film/pageControl.ts";
+import { type FilmView, type PageWindow, SAVE_KEY, installPageControl, pageControlScript, parseSnapshot } from "../src/film/pageControl.ts";
 import { allMatch, mismatchText } from "../src/film/pageHash.ts";
 import { GPU_ARGS, SOFTWARE_ARGS, isSoftwareRenderer } from "../src/film/browser.ts";
 import { isFilmProcess, lockFileOf, processesUsing, takeFilmLock } from "../src/film/lock.ts";
@@ -109,6 +111,89 @@ test("page control: the script text runs on its own, and snapshots keep NaN and 
   assert.deepEqual(parseSnapshot(JSON.stringify({ a: { $num: "NaN" }, b: { $num: "-Infinity" }, c: 1 })), { a: NaN, b: -Infinity, c: 1 });
 });
 
+/** A stand-in for the game page with a renderer and canvases, for the film's camera and marks. */
+function fakeDrawnPage(view: FilmView) {
+  const log: string[] = [];
+  const vec = () => ({ x: 0, y: 0, z: 0, set(x: number, y: number, z: number) { Object.assign(this, { x, y, z }); }, copy(o: { x: number; y: number; z: number }) { this.set(o.x, o.y, o.z); } });
+  const identity = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
+  const camera = {
+    position: vec(), up: vec(), fov: 58, far: 320, looked: [] as number[],
+    lookAt(x: number, y: number, z: number) { this.looked = [x, y, z]; },
+    updateProjectionMatrix() { log.push("projection"); },
+    matrixWorldInverse: identity, projectionMatrix: identity,
+  };
+  const renderer = { camera, composer: { render: () => log.push(`draw from y ${camera.position.y}`) }, streamChunks: (x: number, z: number) => log.push(`city round ${x},${z}`) };
+  const ctx: Record<string, unknown> & { ops: string[] } = { ops: [] };
+  for (const op of ["drawImage", "beginPath", "moveTo", "lineTo", "stroke"]) ctx[op] = () => ctx.ops.push(op);
+  ctx.setLineDash = (d: number[]) => ctx.ops.push(`dash ${d.join(",")}`);
+  const canvas = { width: 960, height: 1080, toDataURL: () => "plain", classList: { remove() {} } };
+  const copy = { width: 0, height: 0, getContext: () => ctx, toDataURL: () => "marked" };
+  const win = { performance: { now: () => 0 }, document: { getElementById: () => canvas, createElement: () => copy } } as unknown as PageWindow & { __nightShift?: unknown };
+  installPageControl(win, { saveKey: SAVE_KEY, night: 1, jobIndex: 0, dt: DT, inputs: [[4, 0, 0, 0, 0, 0]], view });
+  const game = {
+    phase: "drive", events: [], player: { pos: { x: 9, z: 9 } }, units: [], parked: [],
+    traffic: { cars: [{ id: 1, car: { pos: { x: 0.1, z: 0.2 } } }] },
+    step() {}, pedestrianHit() {},
+  };
+  win.__nightShift = { game, renderer };
+  const frame = () => {
+    game.step();
+    renderer.composer.render();
+    win.requestAnimationFrame!(frame);
+  };
+  win.requestAnimationFrame!(frame);
+  return { film: win.__film!, camera, ctx, log };
+}
+
+const VIEW: FilmView = {
+  camera: { position: { x: 1, y: 18, z: 2 }, target: { x: 5, y: 0, z: 6 }, up: { x: 0, y: 1, z: 0 }, fov: 55, elevation: 39 },
+  mark: { thing: { kind: "traffic", id: 1 }, radius: 3, from: 2, to: 3 },
+  ghost: { x: 0, z: 0, from: 3, to: 3 },
+};
+
+test("page control: the film's still camera is set after the renderer's own and before it draws", () => {
+  const p = fakeDrawnPage(VIEW);
+  assert.equal(p.film.shoot(), "plain");
+  assert.deepEqual([p.camera.position.x, p.camera.position.y, p.camera.position.z], [1, 18, 2]);
+  assert.deepEqual(p.camera.looked, [5, 0, 6]);
+  assert.equal(p.camera.fov, 55);
+  assert.deepEqual(p.log.slice(0, 3), ["projection", "city round 5,6", "draw from y 18"]);
+  const own = fakeDrawnPage({ ...VIEW, camera: null });
+  own.film.shoot();
+  assert.deepEqual(own.log, ["draw from y 0"], "without a film camera the page's own is kept");
+});
+
+test("page control: the ring is drawn on a copy of the canvas from its first to its last step; the ghost and trail on the jump step", () => {
+  const p = fakeDrawnPage(VIEW);
+  const shots: Array<[string | null, string[]]> = [];
+  for (let k = 0; k < 5; k++) {
+    p.ctx.ops = [];
+    shots.push([p.film.shoot(), [...p.ctx.ops]]);
+  }
+  assert.deepEqual(shots.map((s) => s[0]), ["plain", "marked", "marked", "plain", null]);
+  const [, ring] = shots[1]!;
+  assert.equal(ring[0], "drawImage");
+  assert.ok(!ring.some((o) => o.startsWith("dash")), "no ghost before the jump");
+  assert.equal(ring.filter((o) => o === "stroke").length, 1);
+  const [, jump] = shots[2]!;
+  assert.ok(jump.includes("dash 10,8"), "a dashed ghost ring");
+  assert.equal(jump.filter((o) => o === "stroke").length, 3, "ghost ring, trail, ring");
+  const after = fakeDrawnPage({ ...VIEW, ghost: null });
+  after.film.shoot();
+  after.film.shoot();
+  after.ctx.ops = [];
+  after.film.shoot();
+  assert.equal(after.ctx.ops.filter((o) => o === "stroke").length, 1, "the after side has the ring only");
+});
+
+test("page control: the script text holds the camera and mark functions", () => {
+  const script = pageControlScript({ saveKey: SAVE_KEY, night: 1, jobIndex: 0, dt: DT, inputs: [[1, 0, 0, 0, 0, 0]], view: VIEW });
+  for (const f of ["aimCamera", "wrapRenderer", "project", "ring", "thingCar", "inSpan", "drawMarks", "pictureOf"]) assert.match(script, new RegExp(`function ${f}\\(`));
+  const win: PageWindow = { performance: { now: () => 5 } };
+  new Function("window", script)(win);
+  assert.equal(win.__film!.shoot(), null, "nothing to play before the game starts");
+});
+
 test("clip plan: 3 s before, 2 s after, the moment slowed, hashes checked on the way", () => {
   const p = clipPlan(1000, 2000, DT);
   assert.equal(p.start, 820);
@@ -122,6 +207,17 @@ test("clip plan: 3 s before, 2 s after, the moment slowed, hashes checked on the
   const early = clipPlan(30, 40, DT);
   assert.equal(early.start, 1);
   assert.equal(early.end, 40);
+  assert.deepEqual([p.markFrom, p.markTo, p.holdStep], [940, 1060, -1], "marked from a second before the bug to the end of the slow part");
+});
+
+test("clip plan: a jump is slowed 8 times and the frame right after it is held half a second", () => {
+  const p = clipPlan(1000, 2000, DT, true);
+  assert.equal(p.slowFactor, 8);
+  assert.equal(repeatsOf(p, 999), 8);
+  assert.equal(repeatsOf(p, 1000), 30);
+  assert.equal(repeatsOf(p, 1001), 8);
+  assert.equal(frameCount(p), 301 + 91 * 7 + (30 - 8));
+  assert.deepEqual(slowSpan(p, 60), { from: 150 / 60, to: (150 + 91 * 8 + 22) / 60 });
 });
 
 const FACTS: FilmFacts = {
@@ -139,20 +235,91 @@ test("captions: plain words, labels, bug, seed, night and the measured fact", ()
   assert.equal(c.left.fact, "The person was inside a building for 0.25 s, 4 min 38 s into the night");
   assert.equal(c.right.fact, "Same presses, no bug");
   assert.equal(c.slow, "Slowed down 4 times");
-  assert.deepEqual(c.title, ["Bug B001", "The person got inside a building"]);
+  assert.deepEqual(c.title, ["Bug B001", "The person was inside a building for 0.25 s"]);
+  assert.deepEqual(c.fix, []);
   assert.equal(captions({ ...FACTS, name: "s4-n1-on-foot" }).heading, "Recording s4-n1-on-foot · seed 1 · night 1");
   assert.equal(captions({ ...FACTS, name: "B001r2" }).title[0], "Bug B001 (round 2)");
 });
 
-test("title card: a bug's clip shows what the Fixer changed in one short line; a recording's does not", () => {
+test("title card: a bug's clip shows what the Fixer changed on up to two lines cut at a word; a recording's does not", () => {
   const fixer = "Kept the person out of buildings by pushing them back to the pavement when a step would end inside a wall,\nand added a test";
-  const title = captions({ ...FACTS, fixer }).title;
-  assert.equal(title.length, 3);
-  assert.ok(title[2]!.startsWith("Fix: Kept the person out of buildings"));
-  assert.ok(title[2]!.endsWith("…") && !title[2]!.includes("\n"));
-  assert.ok(fixerLine(fixer).length <= FIXER_LINE_MAX);
-  assert.equal(fixerLine("  Clamp   the step "), "Clamp the step");
-  assert.deepEqual(captions({ ...FACTS, name: "s4-n1", fixer }).title, ["Recording s4-n1", "The person got inside a building"]);
+  const fix = captions({ ...FACTS, fixer }).fix;
+  assert.deepEqual(fix, [
+    "Fix: Kept the person out of buildings by pushing them back to the",
+    "pavement when a step would end inside a wall, and added a test",
+  ]);
+  const long = fixerLines(`${fixer} and also moved the parked cars away from the corners of every block`);
+  assert.equal(long.length, 2);
+  assert.ok(long.every((l) => l.length <= FIXER_LINE_MAX));
+  assert.equal(long[1], "pavement when a step would end inside a wall, and added a test…");
+  assert.ok(long.join(" ").length <= 131);
+  assert.deepEqual(fixerLines("  Clamp   the step "), ["Fix: Clamp the step"]);
+  assert.deepEqual(fixerLines(" \n "), []);
+  assert.deepEqual(captions({ ...FACTS, name: "s4-n1", fixer }).fix, []);
+  const html = titleHtml(captions({ ...FACTS, fixer }));
+  assert.equal(html.split('class="fix').length - 1, 2);
+});
+
+const JUMP: FilmFacts = {
+  name: "B003", seed: 4, night: 1, style: "on-foot", rule: "jump", who: "traffic 1",
+  before: { commit: "1df3b887d984", finding: { step: 5000, time: 83.33, seconds: 0.02, detail: "moved 4.12 m in one step, speed allows 2.10 m" } },
+  after: { commit: "a2215451e386", finding: null },
+  slowFactor: 8,
+};
+
+test("captions: a jump says the measured metres and nothing more", () => {
+  const c = captions(JUMP);
+  assert.deepEqual(c.title, ["Bug B003", "Traffic car 1 was thrown 4.1 m in one step (its speed allows 2.1 m)"]);
+  assert.equal(c.left.fact, "Traffic car 1 was thrown 4.1 m in one step (its speed allows 2.1 m), 1 min 23 s into the night");
+  assert.equal(c.right.fact, "Same presses, no bug");
+  assert.equal(c.slow, "Slowed down 8 times, held after the jump");
+  assert.ok(!JSON.stringify(c).includes("across the map"));
+  assert.deepEqual(jumpMetres("moved 4.12 m in one step, speed allows 2.10 m"), { moved: 4.12, allowed: 2.1 });
+  assert.equal(jumpMetres("moved far"), null);
+  const close = { step: 1, time: 1, seconds: 0.02, detail: "moved 2.14 m in one step, speed allows 2.10 m" };
+  assert.equal(measuredSentence("jump", "person", close), "The person was thrown 2.14 m in one step (its speed allows 2.10 m)");
+  assert.equal(measuredSentence("jump", "person", { ...close, detail: "" }), "The person moved further in one step than its speed allows");
+});
+
+test("captions: a plain measured sentence for each rule", () => {
+  const f = { step: 1, time: 125, seconds: 0.8 };
+  assert.equal(measuredSentence("overlap", "traffic 1 + police 2", { ...f, detail: "capsules overlap 1.23 m deep at first" }), "Traffic car 1 and police car 2 overlapped for 0.80 s (1.23 m deep at first)");
+  assert.equal(measuredSentence("stuck", "police 3", { ...f, seconds: 20.5 }), "Police car 3 was stuck for 20.50 s");
+  assert.equal(measuredSentence("endless-night", "player car", { ...f, time: 900 }), "The night had not ended after 15 min 0 s");
+  assert.equal(measuredSentence("not-a-number", "player car", { ...f, detail: "pos.x is NaN" }), "The player's car got a broken number (pos.x is NaN)");
+  assert.equal(factText("endless-night", "player car", { commit: "x", finding: { ...f, time: 900 } }), "The night had not ended after 15 min 0 s");
+});
+
+test("film camera: behind and above the car, 18 m up and 22 m back, raised over a building up to straight above", () => {
+  const spot = { x: 100, z: 50 };
+  const open = bugCamera(spot, 0, []);
+  assert.ok(Math.abs(open.position.x - (100 - CAMERA.back)) < 1e-9 && Math.abs(open.position.y - CAMERA.up) < 1e-9 && open.position.z === 50);
+  assert.deepEqual(open.target, { x: 100, y: 0, z: 50 });
+  assert.deepEqual(open.up, { x: 0, y: 1, z: 0 });
+  const facingZ = bugCamera(spot, Math.PI / 2, []);
+  assert.ok(Math.abs(facingZ.position.x - 100) < 1e-9 && Math.abs(facingZ.position.z - (50 - CAMERA.back)) < 1e-9, "behind a car that faces +z");
+  // A 12 m building 8 m behind the car stands in the low view only.
+  const low = { rect: { minX: 88, maxX: 94, minZ: 40, maxZ: 60 }, height: 12 };
+  const raised = bugCamera(spot, 0, [low]);
+  assert.ok(raised.elevation > open.elevation && raised.elevation < 90, `elevation ${raised.elevation}`);
+  assert.ok(!lineHitsTower(raised.position, { x: 100, y: CAMERA.seeHeight, z: 50 }, low));
+  // A car beside a tall tower that covers every side but straight above.
+  const wall = { rect: { minX: 70, maxX: 99.9, minZ: 0, maxZ: 100 }, height: 200 };
+  const above = bugCamera(spot, 0, [wall]);
+  assert.equal(above.elevation, 90);
+  assert.ok(Math.abs(above.position.x - 100) < 1e-9 && above.position.y > 25);
+  assert.deepEqual(above.up, { x: 1, y: 0, z: 0 });
+  assert.ok(lineHitsTower({ x: 0, y: 1, z: 0 }, { x: 10, y: 1, z: 0 }, { rect: { minX: 4, maxX: 5, minZ: -1, maxZ: 1 }, height: 2 }));
+  assert.ok(!lineHitsTower({ x: 0, y: 3, z: 0 }, { x: 10, y: 3, z: 0 }, { rect: { minX: 4, maxX: 5, minZ: -1, maxZ: 1 }, height: 2 }));
+});
+
+test("film camera: which thing is filmed", () => {
+  assert.deepEqual(thingOf("traffic 1"), { kind: "traffic", id: 1 });
+  assert.deepEqual(thingOf("police 12"), { kind: "police", id: 12 });
+  assert.deepEqual(thingOf("person"), { kind: "player", id: 0 });
+  assert.deepEqual(thingOf("player car + parked 3"), { kind: "parked", id: 3 });
+  assert.equal(focusWho("player car + traffic 2"), "traffic 2");
+  assert.equal(focusWho("player car"), "player car");
 });
 
 test("captions: who and time words", () => {

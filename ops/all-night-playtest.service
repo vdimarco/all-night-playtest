@@ -9,17 +9,17 @@ Description=All-Night Playtest: one night
 StartLimitIntervalSec=0
 
 [Service]
-WorkingDirectory=%h/Projects/all-night-playtest
+WorkingDirectory=%h/Projects/anp-run
 Environment=LANG=C.UTF-8
 Environment=PATH=%h/.local/bin:%h/.local/state/omarchy/agent-accounts/bin:%h/.local/share/mise/installs/node/26.13.1/bin:/usr/bin
 ExecStart=/usr/bin/systemd-inhibit --what=sleep:idle --mode=block --who=all-night-playtest --why="Night run" %h/.local/share/mise/installs/node/26.13.1/bin/node src/cli/night.ts --hours 7
 Restart=on-failure
 RestartSec=5
-KillMode=mixed
+KillMode=control-group
 TimeoutStopSec=90
 Nice=10
 MemoryMax=16G
-CPUAffinity=16-27
+CPUAffinity=24-31
 
 [Install]
 WantedBy=default.target

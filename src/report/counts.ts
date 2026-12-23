@@ -16,7 +16,7 @@ interface Nights {
   skipped: number;
 }
 
-function nights(entries: readonly LogEntry[]): Nights {
+export function nights(entries: readonly LogEntry[]): Nights {
   const out: Nights = { total: 0, perStyle: new Map(), noStyle: 0, skipped: 0 };
   for (const e of entries) {
     if (e.step === "play" && e.result === "error") out.skipped += (num(field(e, "next")) ?? 0) - (num(field(e, "from")) ?? 0);

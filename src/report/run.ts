@@ -59,30 +59,66 @@ export function runSection(entries: readonly LogEntry[]): string[] {
 
 interface Proc {
   pid: number;
+  /** 0 for a night, 1 for a film, 2 for anything else: the table's order. */
+  rank: number;
+  what: string;
   first: string;
   last: string;
   ended: string;
 }
 
-/** How a process's lines end: its own stop or crash line, else nothing (killed, or still running). */
-function endedBy(last: LogEntry | undefined): string {
+/** A later process's "lock taken-over" line that names this pid as dead. */
+function takeoverOf(entries: readonly LogEntry[], pid: number): LogEntry | undefined {
+  return entries.find((e) => e.step === "lock" && e.result === "taken-over" && e.pid !== pid && field(e, "deadPid") === pid);
+}
+
+/** How a night's lines end: its own stop or crash line, a later takeover of its lock, else nothing (killed, or still running). */
+function nightEnded(entries: readonly LogEntry[], p: Proc): string {
+  const last = entries.findLast((e) => e.pid === p.pid && isNight(e));
   if (last?.result === "stop") return `stopped (${str(field(last, "reason")) ?? "no reason in the log"})`;
   if (last?.result === "crashed") return "crashed";
-  return "no stop line";
+  const t = takeoverOf(entries, p.pid);
+  if (!t) return "no stop line";
+  const a = Date.parse(p.last);
+  const b = msOf(t);
+  const after = b === null || Number.isNaN(a) ? "a time not in the log" : `${Math.round((b - a) / 1000)} s`;
+  return `killed or crashed; taken over by ${t.pid} after ${after}`;
+}
+
+const FILM_FINISHED = new Set(["made", "not-made", "joined", "cleaned", "skipped"]);
+
+/** How a film process ends, from its own film lines only. */
+function filmEnded(own: readonly LogEntry[]): string {
+  const last = own.findLast((e) => e.step === "film" && (FILM_FINISHED.has(e.result) || e.result === "failed"));
+  if (!last) return "no end line";
+  return last.result === "failed" ? "failed" : "finished";
+}
+
+/** The bugs a process filmed: its own film lines, and the night's "started" lines that name its pid. */
+function filmedBugs(entries: readonly LogEntry[], own: readonly LogEntry[], pid: number): string[] {
+  const started = entries.filter((e) => e.step === "film" && e.result === "started" && field(e, "pid") === pid);
+  const bugs = [...started, ...own.filter((e) => e.step === "film")].flatMap((e) => (e.bug ? [e.bug] : []));
+  return [...new Set(bugs)];
 }
 
 function processes(entries: readonly LogEntry[]): Proc[] {
   const out = new Map<number, Proc>();
   for (const e of entries) {
-    const p = out.get(e.pid) ?? { pid: e.pid, first: e.time, last: e.time, ended: "" };
+    const p = out.get(e.pid) ?? { pid: e.pid, rank: 2, what: "", first: e.time, last: e.time, ended: "" };
     p.last = e.time;
     out.set(e.pid, p);
   }
-  for (const p of out.values()) p.ended = endedBy(entries.findLast((e) => e.pid === p.pid && isNight(e)));
-  return [...out.values()];
+  for (const p of out.values()) {
+    const own = entries.filter((e) => e.pid === p.pid);
+    const bugs = filmedBugs(entries, own, p.pid);
+    if (own.some(isNight)) Object.assign(p, { rank: 0, what: "night", ended: nightEnded(entries, p) });
+    else if (bugs.length || own.some((e) => e.step === "film")) Object.assign(p, { rank: 1, what: bugs.length ? `film of ${bugs.join(", ")}` : "film", ended: filmEnded(own) });
+    else Object.assign(p, { what: `other (${own[0]!.step})`, ended: "no stop line" });
+  }
+  return [...out.values()].sort((a, b) => a.rank - b.rank);
 }
 
 export function processSection(entries: readonly LogEntry[]): string[] {
-  const rows = processes(entries).map((p) => `| ${p.pid} | ${p.first} | ${p.last} | ${p.ended} |`);
-  return ["## Processes", "", "| pid | first line | last line | ended |", "|---:|---|---|---|", ...rows, ""];
+  const rows = processes(entries).map((p) => `| ${p.pid} | ${p.what} | ${p.first} | ${p.last} | ${p.ended} |`);
+  return ["## Processes", "", "| pid | process | first line | last line | ended |", "|---:|---|---|---|---|", ...rows, ""];
 }

@@ -223,6 +223,6 @@ test("2: the report counts failed Referee calls under Not checked, not as a verd
   assert.match(gaps, /- B001: the Referee call failed 2 times \(referee unavailable\), last: claude ran past its time limit/);
   assert.match(gaps, /- B003: the Referee call failed 1 time \(referee unavailable\), last: boom/);
   assert.doesNotMatch(rejectedSection(log).join("\n"), /unavailable/);
-  assert.match(bugRow(log, "B001").cells[5]!, /no answer: referee unavailable 2 times/);
-  assert.match(bugRow(log, "B003").cells[5]!, /^bug: a real bug$/);
+  assert.match(bugRow(log, "B001").work.referee, /no answer: referee unavailable 2 times/);
+  assert.match(bugRow(log, "B003").work.referee, /^bug: a real bug$/);
 });

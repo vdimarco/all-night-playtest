@@ -41,9 +41,9 @@ async function runUp(job: SideJob): Promise<HashCheck[]> {
 /**
  * Play one step and read the game's canvas in the same call, before the drawing buffer is
  * cleared. Headless page screenshots wait for a compositor frame that the controlled clock
- * never gives, so the canvas itself is the picture.
+ * never gives, so the canvas itself is the picture; the film's marks are drawn on a copy of it.
  */
-export const SHOOT_SCRIPT = "window.__film.tick(true) ? document.getElementById('view').toDataURL('image/jpeg', 0.92) : null";
+export const SHOOT_SCRIPT = "window.__film.shoot()";
 
 /** The JPEG bytes of a data URL from toDataURL. */
 export function jpegOf(url: unknown): Buffer | null {

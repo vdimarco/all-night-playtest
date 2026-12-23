@@ -1,0 +1,10 @@
+Follow-up to the film, from watching a real clip (bug B003, a traffic car thrown by a roadblock). No network; no GPU in your sandbox, so test the logic and I will make the clip.
+
+1. The camera follows the player, so a bug of a traffic or police car is off screen and both halves look the same. When the thing that broke the rule is not the player's car or person, film that thing: after the page's renderer has set its camera and before it draws (or by drawing again after it), put the camera behind and above that car, about 18 m up and 22 m back, looking at the spot of the bug, still (not following), the same on both sides, so that a jump is seen against the street. Buildings must not block the view: if one stands between, go higher, up to straight above. Read night/game/src/render to see how the renderer sets its camera; change nothing in the game. In the "after" half, use the same spot and the same car (same id). The state hashes must still match, so change only the picture.
+2. Mark the thing on both sides from one second before the bug to the end of the slow part: a thin bright ring on the ground round it, or a simple outline drawn in the page over the canvas at its projected position. On the "before" side also show a short trail or a ghost ring where it was one step earlier, for a jump.
+3. For a jump, slow the moment more (8 times) and hold the frame right after the jump for half a second on both sides.
+4. Captions use the measured numbers and never exaggerate: "Traffic car 1 was thrown 4.1 m in one step (its speed allows 2.1 m)". The title card said "jumped across the map", which is false: use the same measured sentence, or "A traffic car was thrown 4.1 m". Similar plain sentences for each rule.
+5. The fix line on the title card was cut in mid-sentence. Use up to two lines (about 130 characters), cut at a word.
+6. README.md: the film uses /usr/bin/chromium, not Playwright's own Chromium.
+
+Do not commit. End with `npm run check` and give the command that films the clip of bug B003 again.

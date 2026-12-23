@@ -4,6 +4,7 @@ import { capSection, nightsSection, rulesSection } from "./counts.ts";
 import { afterCloseSection, fixRatesSection } from "./fixes.ts";
 import { notCheckedSection, rejectedSection } from "./gaps.ts";
 import { processSection, runSection } from "./run.ts";
+import { summarySection } from "./summary.ts";
 
 const TITLE = ["# Night report", "", "Built from night/run-log.jsonl only.", ""];
 
@@ -15,7 +16,7 @@ export function buildReport(log: LogRead): string {
     return [...TITLE, `The log has no entries.${cut}`, ""].join("\n");
   }
   return [
-    ...TITLE, ...runSection(e), ...processSection(e), ...nightsSection(e), ...rulesSection(e),
+    ...TITLE, ...summarySection(e), ...runSection(e), ...processSection(e), ...nightsSection(e), ...rulesSection(e),
     ...bugsSection(e), ...afterCloseSection(e), ...fixRatesSection(e), ...capSection(e), ...rejectedSection(e), ...notCheckedSection(e, log.cutOff),
   ].join("\n");
 }

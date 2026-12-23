@@ -38,8 +38,9 @@ export function titleHtml(c: Captions): string {
   const [first, ...rest] = c.title;
   return `<!doctype html><html><head><style>${BASE_CSS}
 body{background:#05070d;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-h1{font-size:120px;margin:0 0 40px}p{font-size:54px;margin:14px 80px}</style></head>
-<body><h1>${esc(first ?? "")}</h1>${rest.map((l) => `<p>${esc(l)}</p>`).join("")}</body></html>`;
+h1{font-size:120px;margin:0 0 40px}p{font-size:54px;margin:14px 80px}
+.fix{font-size:40px;margin:0 60px;color:#cfd8e6;white-space:nowrap}.fix.first{margin-top:44px}</style></head>
+<body><h1>${esc(first ?? "")}</h1>${rest.map((l) => `<p>${esc(l)}</p>`).join("")}${c.fix.map((l, k) => `<p class="fix${k === 0 ? " first" : ""}">${esc(l)}</p>`).join("")}</body></html>`;
 }
 
 /** Draw one card as a PNG; overlays keep a see-through background. */

@@ -50,8 +50,8 @@ function filmGaps(entries: readonly LogEntry[]): string[] {
   return bugs.flatMap((bug) => {
     const f = filmOf(entries.filter((e) => e.bug === bug));
     if (f.made || !f.last) return [];
-    const why = f.last.result === "planned" || !f.why ? "" : `: ${f.why}`;
-    return [`${bug}: the film was not made (${f.last.result}${why})`];
+    if (f.last.result === "planned") return [`${bug}: the film was planned, not filmed yet`];
+    return [`${bug}: the film was not made (${f.last.result}${f.why ? `: ${f.why}` : ""})`];
   });
 }
 
