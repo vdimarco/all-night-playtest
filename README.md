@@ -239,6 +239,8 @@ checked" in the log and the report, never "pass".
 - **Claude** wrote the plan ([SPEC.md](SPEC.md)) and the prompts, installed
   the npm packages, checked each step and made the commits.
 - **The Referee and the Coach** are Omega agents on Claude Sonnet 5.5.
+- **ElevenLabs** (`eleven_v4`, a stock voice) speaks the demo video. Claude
+  wrote its script and cut the video from the real recordings and run log.
 
 Not written by Tirion: SPEC.md, everything in `prompts/`, the
 [systemd service](ops/all-night-playtest.service), the `/night/` line of
