@@ -208,7 +208,10 @@ checked" in the log and the report, never "pass".
 
 ## Known limits
 
-- One full night has been run, on one machine.
+- One full night has been run, on one machine. Nobody answered or steered the
+  agents during the run. From outside, the limit on processor use was changed
+  twice (2 cores to 4, then back to 2), because the computer was shared with
+  another job and ran hot. The run was not restarted.
 - One of the seven films was refused: for B019 the page's state did not match
   the headless replay at one check.
 - In the B027 clip, trees hide the car.
@@ -231,7 +234,7 @@ checked" in the log and the report, never "pass".
   made necessary (`05b` slow shrinks and lost leases, `08b` the shared maths,
   `08c` joining the film, `08d` the film's camera, `09a` to `09c` real Referee
   calls and reopened bugs, `09d` the SonarQube issues in the maths, `11` and
-  `11b` (this one ran on Haiku 5.5, chosen by Tirion itself) the
+  `11b` and `11c` (small edits; Tirion itself chose the model) the
   results of the first full night, and `sonar-issues.txt` for the review).
 - **Claude** wrote the plan ([SPEC.md](SPEC.md)) and the prompts, installed
   the npm packages, checked each step and made the commits.
@@ -239,7 +242,7 @@ checked" in the log and the report, never "pass".
 
 Not written by Tirion: SPEC.md, everything in `prompts/`, the
 [systemd service](ops/all-night-playtest.service), the `/night/` line of
-`.gitignore`, one line in `test/film.test.ts`, and the mention of `11b` above,
+`.gitignore`, one line in `test/film.test.ts`, and the mention of `11b` and `11c` above,
 all by Claude. The maths
 functions in `src/game/math.ts` were written by Tirion as a translation of
 Sun's fdlibm 5.3, whose notice is kept in the file.
