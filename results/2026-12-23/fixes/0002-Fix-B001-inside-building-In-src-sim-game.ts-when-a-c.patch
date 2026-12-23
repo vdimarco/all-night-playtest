@@ -1,0 +1,75 @@
+From ab5c3d43fedaa66fec280f14848c0517c57a56cf Mon Sep 17 00:00:00 2001
+From: vdimarco <vdimarco@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:26:04 -0500
+Subject: [PATCH 2/7] Fix B001, inside-building: In src/sim/game.ts, when a car
+ pushes a person on foot, the
+
+Bug: B001
+Rule: inside-building
+Seed: 1
+Night: 1
+Fixer: In src/sim/game.ts, when a car pushes a person on foot, the person is checked against buildings again and the car takes the part of the push the wall blocks, so the person can't be pushed into a build
+Tirion session: sess_9b8b66b23fc57564
+---
+ src/sim/game.ts   | 15 ++++++++++++++-
+ test/game.test.ts | 19 +++++++++++++++++++
+ 2 files changed, 33 insertions(+), 1 deletion(-)
+
+diff --git a/src/sim/game.ts b/src/sim/game.ts
+index 9a888d8..4de3728 100644
+--- a/src/sim/game.ts
++++ b/src/sim/game.ts
+@@ -691,8 +691,21 @@ export class Game {
+         const nz = dz / d;
+         // A person is light: a car pushes them aside and does not slow.
+         const share = a === 0 && this.onFoot ? 1 : 0.5;
++        const beforeA = A.pos;
+         A.pos = { x: A.pos.x - nx * (r - d) * share, z: A.pos.z - nz * (r - d) * share };
+-        B.pos = { x: B.pos.x + nx * (r - d) * (1 - share), z: B.pos.z + nz * (r - d) * (1 - share) };
++        let pushB = (r - d) * (1 - share);
++        if (a === 0 && this.onFoot) {
++          // Walls win: a person shoved into a building stays outside it, and
++          // the car takes the part of the shove the wall would not.
++          const vel = A.vel;
++          const damage = A.damage;
++          collide(A, PERSON_RADIUS, this.city, this.obstacles());
++          A.vel = vel;
++          A.damage = damage;
++          const moved = -((A.pos.x - beforeA.x) * nx + (A.pos.z - beforeA.z) * nz);
++          pushB += Math.max(0, r - d - moved);
++        }
++        B.pos = { x: B.pos.x + nx * pushB, z: B.pos.z + nz * pushB };
+         const rel = (A.vel.x - B.vel.x) * nx + (A.vel.z - B.vel.z) * nz;
+         if (rel <= 0) continue;
+         if (a === 0 && this.onFoot) {
+diff --git a/test/game.test.ts b/test/game.test.ts
+index cea0481..739dcb8 100644
+--- a/test/game.test.ts
++++ b/test/game.test.ts
+@@ -148,4 +148,23 @@ describe("on foot", () => {
+     for (let k = 0; k < 300; k++) game.step(1 / 60, { ...idle, throttle: 1 });
+     expect(game.player.pos.z).toBeLessThan(b.minZ);
+   });
++
++  it("does not let the car you got out of shove you into a building", () => {
++    const city = generateCity(7);
++    const game = new Game(city, newCampaign());
++    game.selectJob(game.jobs[0].id);
++    const b = city.buildings[0].rect;
++    // Park against the wall with the driver's door facing it.
++    game.player.pos = { x: (b.minX + b.maxX) / 2, z: b.minZ - 1.05 };
++    game.player.heading = Math.PI;
++    game.player.vel = { x: 0, z: 0 };
++    game.step(1 / 60, { ...idle, exit: true });
++    expect(game.onFoot).toBe(true);
++    for (let k = 0; k < 60; k++) {
++      game.step(1 / 60, idle);
++      const p = game.player.pos;
++      const inside = p.x > b.minX && p.x < b.maxX && p.z > b.minZ && p.z < b.maxZ;
++      expect(inside).toBe(false);
++    }
++  });
+ });
+-- 
+2.56.1
+

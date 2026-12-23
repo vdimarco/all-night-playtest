@@ -1,0 +1,109 @@
+From 377a726b1a7295aba45ad302644422ae0204cd6a Mon Sep 17 00:00:00 2001
+From: vdimarco <vdimarco@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:38:30 -0500
+Subject: [PATCH 3/7] Fix B014, stuck: Traffic cars with roadblocks at both
+ ends of their street no
+
+Bug: B014
+Rule: stuck
+Seed: 6
+Night: 8
+Fixer: Traffic cars with roadblocks at both ends of their street now stop short of the barrier and wait, instead of turning round every step and pushing into it; I added a test for this.
+Tirion session: sess_e7858f458e612619
+---
+ src/sim/traffic.ts   | 17 +++++++++++++++--
+ test/traffic.test.ts | 32 +++++++++++++++++++++++++++++++-
+ 2 files changed, 46 insertions(+), 3 deletions(-)
+
+diff --git a/src/sim/traffic.ts b/src/sim/traffic.ts
+index 7048a2c..ed038ee 100644
+--- a/src/sim/traffic.ts
++++ b/src/sim/traffic.ts
+@@ -175,8 +175,14 @@ export class Traffic {
+     let end = lanePoint(this.city, t.to, u);
+     let toEnd = (end.x - c.pos.x) * u.x + (end.z - c.pos.z) * u.z;
+ 
++    // Roadblocks at both ends: there is no way out, so turning round would
++    // only flip the car back and forth. Pull up short of the barrier ahead
++    // and wait there until one of them lifts.
++    const boxedIn = closed.has(key(t.to)) && closed.has(key(t.from));
++    const waitAt = this.city.roadWidth / 2 + 6;
++
+     // Roadblock ahead: turn round at once.
+-    if (closed.has(key(t.to))) {
++    if (closed.has(key(t.to)) && !boxedIn) {
+       [t.from, t.to] = [t.to, t.from];
+       u = edgeDir(this.city, t.from, t.to);
+       end = lanePoint(this.city, t.to, u);
+@@ -185,7 +191,12 @@ export class Traffic {
+ 
+     let target: Vec2;
+     let want = CRUISE;
+-    if (toEnd < 4) {
++    if (boxedIn) {
++      const start = lanePoint(this.city, t.from, u);
++      const along = (c.pos.x - start.x) * u.x + (c.pos.z - start.z) * u.z;
++      target = { x: start.x + u.x * (along + 9), z: start.z + u.z * (along + 9) };
++      want = toEnd <= waitAt ? 0 : Math.min(CRUISE, Math.max(TURN_SPEED, toEnd - waitAt));
++    } else if (toEnd < 4) {
+       const next = this.nextNode(t, closed);
+       t.from = t.to;
+       t.to = next;
+@@ -217,6 +228,8 @@ export class Traffic {
+         t.braking = true;
+       }
+     }
++    // Waiting at the barrier counts as waiting for something in front.
++    if (boxedIn && toEnd <= waitAt) t.braking = true;
+ 
+     const ang = Math.atan2(target.z - c.pos.z, target.x - c.pos.x);
+     const steer = clamp(wrapAngle(ang - c.heading) * 2.4, -1, 1);
+diff --git a/test/traffic.test.ts b/test/traffic.test.ts
+index d6ce2b6..7537e6b 100644
+--- a/test/traffic.test.ts
++++ b/test/traffic.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "vitest";
+-import { generateCity, inBounds } from "../src/city/city";
++import { generateCity, inBounds, nodePos } from "../src/city/city";
+ import { Traffic } from "../src/sim/traffic";
+ 
+ describe("city traffic", () => {
+@@ -27,4 +27,34 @@ describe("city traffic", () => {
+     traffic.step(1 / 60, [], [], closed);
+     expect(closed.has(`${t.to.i},${t.to.j}`)).toBe(false);
+   });
++
++  it("waits short of the barrier when roadblocks close both ends of its street", () => {
++    const city = generateCity(11);
++    const traffic = new Traffic(city, 9, 1, { x: -999, z: -999 });
++    const t = traffic.cars[0];
++    const ends = [t.from, t.to];
++    const closed = new Set(ends.map((n) => `${n.i},${n.j}`));
++    const h = city.roadWidth / 2 - 0.5;
++    const rects = ends.map((n) => {
++      const c = nodePos(city, n);
++      return { minX: c.x - h, maxX: c.x + h, minZ: c.z - h, maxZ: c.z + h };
++    });
++    let flips = 0;
++    let last = `${t.to.i},${t.to.j}`;
++    for (let k = 0; k < 60 * 10; k++) {
++      traffic.step(1 / 60, [], rects, closed);
++      const now = `${t.to.i},${t.to.j}`;
++      if (now !== last) flips++;
++      last = now;
++    }
++    // No turning round on the spot over and over: there is nowhere to go.
++    expect(flips).toBeLessThan(2);
++    // The car has pulled up and is waiting for the barrier in front of it.
++    expect(Math.hypot(t.car.vel.x, t.car.vel.z)).toBeLessThan(0.5);
++    expect(t.braking).toBe(true);
++    for (const r of rects) {
++      const d = Math.hypot(Math.max(r.minX - t.car.pos.x, 0, t.car.pos.x - r.maxX), Math.max(r.minZ - t.car.pos.z, 0, t.car.pos.z - r.maxZ));
++      expect(d).toBeGreaterThan(2);
++    }
++  });
+ });
+-- 
+2.56.1
+

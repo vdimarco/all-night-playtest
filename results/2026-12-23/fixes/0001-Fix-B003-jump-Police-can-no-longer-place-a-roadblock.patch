@@ -1,0 +1,88 @@
+From 32efa3a693886a0e30d23364e88de851e8ff6243 Mon Sep 17 00:00:00 2001
+From: vdimarco <vdimarco@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:18:51 -0500
+Subject: [PATCH 1/7] Fix B003, jump: Police can no longer place a roadblock on
+ a crossing where a
+
+Bug: B003
+Rule: jump
+Seed: 1
+Night: 5
+Fixer: Police can no longer place a roadblock on a crossing where a car is, which stopped the block from shoving that car several metres in one step; I also added a test for it.
+Tirion session: sess_18d8458dd0812a95
+---
+ src/sim/game.ts        |  5 +++++
+ test/roadblock.test.ts | 45 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 50 insertions(+)
+ create mode 100644 test/roadblock.test.ts
+
+diff --git a/src/sim/game.ts b/src/sim/game.ts
+index f6d82b3..9a888d8 100644
+--- a/src/sim/game.ts
++++ b/src/sim/game.ts
+@@ -540,6 +540,11 @@ export class Game {
+         const c = nodePos(this.city, m.node);
+         if (dist(c, this.player.pos) < 25) return false;
+         const h = this.city.roadWidth / 2 - 0.5;
++        // A barrier cannot go up on top of a car already in the crossing: the
++        // car would be shoved out of the solid rect in one step.
++        const reach = h + PLAYER_CAR.radius + PLAYER_CAR.half;
++        const cars = [...this.traffic.cars.map((t) => t.car), ...this.units.map((u) => u.car), ...this.parked.map((p) => p.car)];
++        if (cars.some((car) => Math.abs(car.pos.x - c.x) < reach && Math.abs(car.pos.z - c.z) < reach)) return false;
+         this.roadblocks.push({ node: m.node, rect: { minX: c.x - h, maxX: c.x + h, minZ: c.z - h, maxZ: c.z + h }, expires: this.time + 45 });
+         return true;
+       }
+diff --git a/test/roadblock.test.ts b/test/roadblock.test.ts
+new file mode 100644
+index 0000000..89bf2f8
+--- /dev/null
++++ b/test/roadblock.test.ts
+@@ -0,0 +1,45 @@
++import { describe, expect, it } from "vitest";
++import { generateCity, nearestNode, nodePos } from "../src/city/city";
++import { dist } from "../src/core/math";
++import { Game, newCampaign } from "../src/sim/game";
++
++/** A night mid-chase, with roadblocks allowed and money to place them. */
++function chase() {
++  const campaign = newCampaign();
++  campaign.night = 5;
++  const game = new Game(generateCity(1), campaign);
++  game.selectJob(game.jobs[0].id);
++  game.phase = "escape";
++  game.heat = 3;
++  game.budget = 20;
++  return game;
++}
++
++describe("roadblocks", () => {
++  it("do not go up on top of a traffic car in the crossing", () => {
++    const game = chase();
++    const t = game.traffic.cars.find((c) => dist(c.car.pos, game.player.pos) > 60)!;
++    const node = nearestNode(game.city, t.car.pos);
++    // The car is driving through the middle of the crossing.
++    t.car.pos = { ...nodePos(game.city, node) };
++    const before = { ...t.car.pos };
++    game.applyDecision({ move: { kind: "roadblock", node }, line: "Roadblock." }, "test");
++    game.step(1 / 60, { throttle: 0, steer: 0, handbrake: false, exit: false, swap: false });
++    const speed = Math.max(Math.hypot(t.car.vel.x, t.car.vel.z), 20);
++    expect(dist(before, t.car.pos)).toBeLessThan((speed / 60) * 1.5);
++    for (const r of game.roadblocks) {
++      const inside = t.car.pos.x > r.rect.minX && t.car.pos.x < r.rect.maxX && t.car.pos.z > r.rect.minZ && t.car.pos.z < r.rect.maxZ;
++      expect(inside).toBe(false);
++    }
++  });
++
++  it("still go up on an empty crossing", () => {
++    const game = chase();
++    const step = game.city.blockSize + game.city.roadWidth;
++    const p = nearestNode(game.city, game.player.pos);
++    const node = { i: p.i + 2, j: p.j + 2 };
++    for (const c of game.traffic.cars) if (dist(c.car.pos, nodePos(game.city, node)) < step) c.car.pos = { x: -9999, z: -9999 };
++    game.applyDecision({ move: { kind: "roadblock", node }, line: "Roadblock." }, "test");
++    expect(game.roadblocks.length).toBe(1);
++  });
++});
+-- 
+2.56.1
+

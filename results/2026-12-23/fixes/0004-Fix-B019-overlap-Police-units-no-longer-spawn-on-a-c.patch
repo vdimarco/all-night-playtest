@@ -1,0 +1,84 @@
+From b79b06554f25c58088d7e9b80671ed4d1fe486d1 Mon Sep 17 00:00:00 2001
+From: vdimarco <vdimarco@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 23:50:21 -0500
+Subject: [PATCH 4/7] Fix B019, overlap: Police units no longer spawn on a
+ crossing that already has
+
+Bug: B019
+Rule: overlap
+Seed: 15
+Night: 8
+Fixer: Police units no longer spawn on a crossing that already has a car on or near its centre (`src/sim/game.ts`), and a new test (`test/policeSpawn.test.ts`) covers it.
+Tirion session: sess_7df7033429c58815
+---
+ src/sim/game.ts          |  5 +++++
+ test/policeSpawn.test.ts | 35 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 40 insertions(+)
+ create mode 100644 test/policeSpawn.test.ts
+
+diff --git a/src/sim/game.ts b/src/sim/game.ts
+index 4de3728..ca03be3 100644
+--- a/src/sim/game.ts
++++ b/src/sim/game.ts
+@@ -576,12 +576,17 @@ export class Game {
+     // Spawn on a road node out of the player's sight, not too far away.
+     let best: Vec2 | null = null;
+     let bestD = Infinity;
++    // Never put the new car on top of one already in the crossing: two
++    // capsules plus a little room must fit between their centres.
++    const room = 2 * (PLAYER_CAR.radius + PLAYER_CAR.half) + 1;
++    const cars = [this.player, ...this.traffic.cars.map((t) => t.car), ...this.units.map((u) => u.car), ...this.parked.map((p) => p.car)];
+     for (let i = this.city.i0; i <= this.city.i0 + this.city.n; i++) {
+       for (let j = this.city.j0; j <= this.city.j0 + this.city.n; j++) {
+         const p = nodePos(this.city, { i, j });
+         const d = dist(p, this.player.pos);
+         if (d < 110) continue;
+         if (d < SIGHT_RANGE * 1.4 && lineOfSight(this.city, p, this.player.pos)) continue;
++        if (cars.some((car) => dist(car.pos, p) < room)) continue;
+         const score = d + this.rng.range(0, 60);
+         if (score < bestD) {
+           bestD = score;
+diff --git a/test/policeSpawn.test.ts b/test/policeSpawn.test.ts
+new file mode 100644
+index 0000000..b7cc7b3
+--- /dev/null
++++ b/test/policeSpawn.test.ts
+@@ -0,0 +1,35 @@
++import { describe, expect, it } from "vitest";
++import { generateCity } from "../src/city/city";
++import { dist } from "../src/core/math";
++import { Game, newCampaign } from "../src/sim/game";
++
++function chase() {
++  const campaign = newCampaign();
++  campaign.night = 5;
++  const game = new Game(generateCity(1), campaign);
++  game.selectJob(game.jobs[0].id);
++  game.phase = "escape";
++  game.heat = 3;
++  game.budget = 20;
++  return game;
++}
++
++const send = (game: Game) => game.applyDecision({ move: { kind: "send", unitId: null, to: game.player.pos }, line: "Send." }, "test");
++
++describe("police spawn", () => {
++  it("does not put a new unit on top of a car in the crossing", () => {
++    // Where would the unit appear on an untouched night?
++    const probe = chase();
++    send(probe);
++    expect(probe.units.length).toBe(1);
++    const spot = probe.units[0].car.pos;
++
++    // Same night, but a traffic car is driving through that crossing.
++    const game = chase();
++    const t = game.traffic.cars.find((c) => dist(c.car.pos, game.player.pos) > 60)!;
++    t.car.pos = { ...spot };
++    send(game);
++    expect(game.units.length).toBe(1);
++    expect(dist(game.units[0].car.pos, t.car.pos)).toBeGreaterThan(4.7);
++  });
++});
+-- 
+2.56.1
+

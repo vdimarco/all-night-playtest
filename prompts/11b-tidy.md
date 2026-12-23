@@ -1,0 +1,1 @@
+In README.md, the two lines "The first test case, from the plan: seed 4, night 1, ..." now sit under the list of result files, where they make no sense. Move them to the comment above the seed 4 play command in "How to run it", as one short plain sentence. Change nothing else. Do not run tests, commit or push.

@@ -1,0 +1,263 @@
+From 5f01eae1fa968afa45b8a86a3be067932b75f4e2 Mon Sep 17 00:00:00 2001
+From: vdimarco <vdimarco@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:24:07 -0500
+Subject: [PATCH 5/7] Fix B025, jump: Car collisions now also check buildings
+ of nearby city block
+
+Bug: B025
+Rule: jump
+Seed: 166
+Night: 2
+Fixer: Car collisions now also check buildings of nearby city blocks outside the current window, generated from the seed the same way the window builds them, so police no longer drive through buildings off-w
+Tirion session: sess_93642e8dbe4c1c0a
+---
+ src/city/city.ts           | 167 +++++++++++++++++++++++--------------
+ src/sim/car.ts             |   3 +-
+ test/outsideWindow.test.ts |  24 ++++++
+ 3 files changed, 131 insertions(+), 63 deletions(-)
+ create mode 100644 test/outsideWindow.test.ts
+
+diff --git a/src/city/city.ts b/src/city/city.ts
+index 436dbd4..4d54a25 100644
+--- a/src/city/city.ts
++++ b/src/city/city.ts
+@@ -155,18 +155,10 @@ export function generateCity(seed: number, opts: CityOptions = {}): City {
+ 
+   for (let iz = j0; iz < j0 + n; iz++) {
+     for (let ix = i0; ix < i0 + n; ix++) {
+-      const rng = new Rng(gridHash(seed, ix, iz));
+-      const x0 = ix * step + roadWidth;
+       const z0 = iz * step + roadWidth;
+-      const rect: Rect = { minX: x0, maxX: x0 + blockSize, minZ: z0, maxZ: z0 + blockSize };
+-      const district = districtAt(seed, ix, iz);
+-
+-      let alley: Rect | null = null;
+-      if (district !== "ravine" && rng.chance(0.3)) {
+-        const c = x0 + blockSize / 2;
+-        alley = { minX: c - 3.5, maxX: c + 3.5, minZ: z0, maxZ: z0 + blockSize };
+-      }
+-      blocks.push({ ix, iz, rect, district, alley });
++      const { block, buildings: own } = generateBlock(seed, ix, iz, blockSize, roadWidth);
++      blocks.push(block);
++      buildings.push(...own);
+ 
+       // One safehouse in every 3 by 3 patch of blocks, on the road beside a picked block.
+       const ci = Math.floor(ix / 3);
+@@ -175,57 +167,6 @@ export function generateCity(seed: number, opts: CityOptions = {}): City {
+       if (ix - ci * 3 === pick % 3 && iz - cj * 3 === Math.floor(pick / 3) && !(ix === 4 && iz === 0)) {
+         safehouses.push({ x: ix * step + roadWidth / 2, z: z0 + blockSize / 2 });
+       }
+-
+-      if (district === "ravine") {
+-        // Low rock outcrops in the park. Cars can weave between them.
+-        const rocks = rng.int(2, 4);
+-        for (let k = 0; k < rocks; k++) {
+-          const w = rng.range(4, 8);
+-          const d = rng.range(4, 8);
+-          const cx = rng.range(x0 + 6, x0 + blockSize - 6);
+-          const cz = rng.range(z0 + 6, z0 + blockSize - 6);
+-          buildings.push({
+-            rect: { minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 },
+-            height: rng.range(1.5, 3),
+-            district,
+-          });
+-        }
+-        continue;
+-      }
+-
+-      const margin = 3; // sidewalk
+-      const inner: Rect = {
+-        minX: x0 + margin,
+-        maxX: x0 + blockSize - margin,
+-        minZ: z0 + margin,
+-        maxZ: z0 + blockSize - margin,
+-      };
+-      const parts: Rect[] = alley
+-        ? [
+-            { ...inner, maxX: alley.minX - 1 },
+-            { ...inner, minX: alley.maxX + 1 },
+-          ]
+-        : [inner];
+-      for (const part of parts) {
+-        // Split each part into 1 or 2 lots along z.
+-        const lots = rng.chance(0.5) ? 2 : 1;
+-        const depth = (part.maxZ - part.minZ) / lots;
+-        for (let l = 0; l < lots; l++) {
+-          const lot: Rect = {
+-            minX: part.minX,
+-            maxX: part.maxX,
+-            minZ: part.minZ + l * depth + (l > 0 ? 1 : 0),
+-            maxZ: part.minZ + (l + 1) * depth,
+-          };
+-          const height =
+-            district === "downtown"
+-              ? rng.range(28, 70)
+-              : district === "port"
+-                ? rng.range(8, 14)
+-                : rng.range(7, 18);
+-          buildings.push({ rect: lot, height, district });
+-        }
+-      }
+     }
+   }
+ 
+@@ -251,6 +192,108 @@ export function generateCity(seed: number, opts: CityOptions = {}): City {
+   return city;
+ }
+ 
++/** One block of the endless grid and its buildings, from the seed and its grid position alone. */
++function generateBlock(seed: number, ix: number, iz: number, blockSize: number, roadWidth: number): { block: Block; buildings: Building[] } {
++  const step = blockSize + roadWidth;
++  const buildings: Building[] = [];
++  const rng = new Rng(gridHash(seed, ix, iz));
++  const x0 = ix * step + roadWidth;
++  const z0 = iz * step + roadWidth;
++  const rect: Rect = { minX: x0, maxX: x0 + blockSize, minZ: z0, maxZ: z0 + blockSize };
++  const district = districtAt(seed, ix, iz);
++
++  let alley: Rect | null = null;
++  if (district !== "ravine" && rng.chance(0.3)) {
++    const c = x0 + blockSize / 2;
++    alley = { minX: c - 3.5, maxX: c + 3.5, minZ: z0, maxZ: z0 + blockSize };
++  }
++  const block: Block = { ix, iz, rect, district, alley };
++
++  if (district === "ravine") {
++    // Low rock outcrops in the park. Cars can weave between them.
++    const rocks = rng.int(2, 4);
++    for (let k = 0; k < rocks; k++) {
++      const w = rng.range(4, 8);
++      const d = rng.range(4, 8);
++      const cx = rng.range(x0 + 6, x0 + blockSize - 6);
++      const cz = rng.range(z0 + 6, z0 + blockSize - 6);
++      buildings.push({
++        rect: { minX: cx - w / 2, maxX: cx + w / 2, minZ: cz - d / 2, maxZ: cz + d / 2 },
++        height: rng.range(1.5, 3),
++        district,
++      });
++    }
++    return { block, buildings };
++  }
++
++  const margin = 3; // sidewalk
++  const inner: Rect = {
++    minX: x0 + margin,
++    maxX: x0 + blockSize - margin,
++    minZ: z0 + margin,
++    maxZ: z0 + blockSize - margin,
++  };
++  const parts: Rect[] = alley
++    ? [
++        { ...inner, maxX: alley.minX - 1 },
++        { ...inner, minX: alley.maxX + 1 },
++      ]
++    : [inner];
++  for (const part of parts) {
++    // Split each part into 1 or 2 lots along z.
++    const lots = rng.chance(0.5) ? 2 : 1;
++    const depth = (part.maxZ - part.minZ) / lots;
++    for (let l = 0; l < lots; l++) {
++      const lot: Rect = {
++        minX: part.minX,
++        maxX: part.maxX,
++        minZ: part.minZ + l * depth + (l > 0 ? 1 : 0),
++        maxZ: part.minZ + (l + 1) * depth,
++      };
++      const height =
++        district === "downtown"
++          ? rng.range(28, 70)
++          : district === "port"
++            ? rng.range(8, 14)
++            : rng.range(7, 18);
++      buildings.push({ rect: lot, height, district });
++    }
++  }
++  return { block, buildings };
++}
++
++const outsideCache = new Map<string, Building[]>();
++
++/**
++ * Buildings of the blocks within `reach` of a point that lie outside the
++ * city's window. The window holds only the blocks round the player, but the
++ * city goes on past it: a car out there must still hit the buildings that
++ * stand there, or it drives through them and is found inside one when the
++ * window moves over it.
++ */
++export function buildingsOutsideWindow(city: City, p: Vec2, reach: number): Building[] {
++  const step = city.blockSize + city.roadWidth;
++  const out: Building[] = [];
++  const iMin = Math.floor((p.x - reach - city.roadWidth) / step);
++  const iMax = Math.floor((p.x + reach) / step);
++  const jMin = Math.floor((p.z - reach - city.roadWidth) / step);
++  const jMax = Math.floor((p.z + reach) / step);
++  for (let iz = jMin; iz <= jMax; iz++) {
++    for (let ix = iMin; ix <= iMax; ix++) {
++      if (ix >= city.i0 && ix < city.i0 + city.n && iz >= city.j0 && iz < city.j0 + city.n) continue;
++      const key = `${city.seed},${city.blockSize},${city.roadWidth},${ix},${iz}`;
++      let list = outsideCache.get(key);
++      if (!list) {
++        if (outsideCache.size > 2048) outsideCache.clear();
++        list = generateBlock(city.seed, ix, iz, city.blockSize, city.roadWidth).buildings;
++        outsideCache.set(key, list);
++      }
++      out.push(...list);
++    }
++  }
++  return out;
++}
++
+ /**
+  * Move a city window so its first block is (i0, j0), in place. Objects that
+  * hold the city keep working; everything in the window is rebuilt from the seed.
+diff --git a/src/sim/car.ts b/src/sim/car.ts
+index b0168ad..2bbf666 100644
+--- a/src/sim/car.ts
++++ b/src/sim/car.ts
+@@ -1,4 +1,4 @@
+-import type { City } from "../city/city";
++import { type City, buildingsOutsideWindow } from "../city/city";
+ import { Rect, Vec2, clamp, dirOf, dot } from "../core/math";
+ 
+ export interface CarSpec {
+@@ -121,6 +121,7 @@ export function collide(car: CarState, radius: number, city: City, extra: readon
+     near.push(r);
+   };
+   for (const b of city.buildings) keep(b.rect);
++  for (const b of buildingsOutsideWindow(city, car.pos, reach + radius)) keep(b.rect);
+   for (const r of extra) keep(r);
+   if (near.length === 0) return 0;
+   const offsets = half > 0 ? [half, 0, -half] : [0];
+diff --git a/test/outsideWindow.test.ts b/test/outsideWindow.test.ts
+new file mode 100644
+index 0000000..709c4e6
+--- /dev/null
++++ b/test/outsideWindow.test.ts
+@@ -0,0 +1,24 @@
++import { describe, expect, it } from "vitest";
++import { generateCity, moveWindow } from "../src/city/city";
++import { PLAYER_CAR, newCar, stepCar } from "../src/sim/car";
++
++const dt = 1 / 60;
++
++describe("buildings outside the city window", () => {
++  it("a car past the window's edge still hits the buildings there", () => {
++    // The window round the start, and a building far outside it.
++    const city = generateCity(3);
++    const far = generateCity(3, { i0: 20, j0: 20 });
++    const b = far.buildings.find((x) => x.height > 4)!;
++    const cz = (b.rect.minZ + b.rect.maxZ) / 2;
++    const car = newCar({ x: b.rect.minX - 20, z: cz }, 0);
++    for (let i = 0; i < 300; i++) stepCar(car, { throttle: 1, steer: 0, handbrake: false }, PLAYER_CAR, dt, city);
++    expect(car.pos.x).toBeLessThan(b.rect.minX);
++
++    // When the window comes round, the car is not found inside the building.
++    const before = { ...car.pos };
++    moveWindow(city, 20, 20);
++    stepCar(car, { throttle: 0, steer: 0, handbrake: true }, PLAYER_CAR, dt, city);
++    expect(Math.hypot(car.pos.x - before.x, car.pos.z - before.z)).toBeLessThan(1);
++  });
++});
+-- 
+2.56.1
+

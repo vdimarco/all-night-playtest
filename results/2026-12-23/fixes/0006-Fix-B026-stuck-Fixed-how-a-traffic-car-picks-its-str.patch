@@ -1,0 +1,77 @@
+From e0631b6762f92f9ea0c91019dd9d7756e6406983 Mon Sep 17 00:00:00 2001
+From: vdimarco <vdimarco@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:37:58 -0500
+Subject: [PATCH 6/7] Fix B026, stuck: Fixed how a traffic car picks its street
+ after being knocked
+
+Bug: B026
+Rule: stuck
+Seed: 189
+Night: 7
+Fixer: Fixed how a traffic car picks its street after being knocked, so a crossing it hasn't reached yet counts as ahead and a roadblock there makes it turn round instead of pushing into the barrier; added a
+Tirion session: sess_8dd5725333c509cf
+---
+ src/sim/traffic.ts         | 12 ++++++++++++
+ test/trafficRejoin.test.ts | 27 +++++++++++++++++++++++++++
+ 2 files changed, 39 insertions(+)
+ create mode 100644 test/trafficRejoin.test.ts
+
+diff --git a/src/sim/traffic.ts b/src/sim/traffic.ts
+index ed038ee..1567964 100644
+--- a/src/sim/traffic.ts
++++ b/src/sim/traffic.ts
+@@ -152,6 +152,18 @@ export class Traffic {
+         best = nb;
+       }
+     }
++    // The nearest crossing may still be ahead of the car. Then the car is on
++    // the street leading into it, not the one leaving it: drive towards it,
++    // so a roadblock there counts as one ahead.
++    const u = edgeDir(this.city, from, best);
++    const p = nodePos(this.city, from);
++    const behind = { i: from.i - (best.i - from.i), j: from.j - (best.j - from.j) };
++    const ahead = (t.car.pos.x - p.x) * u.x + (t.car.pos.z - p.z) * u.z;
++    if (ahead < 0 && neighbours(this.city, from).some((nb) => same(nb, behind))) {
++      t.from = behind;
++      t.to = from;
++      return;
++    }
+     t.from = from;
+     t.to = best;
+   }
+diff --git a/test/trafficRejoin.test.ts b/test/trafficRejoin.test.ts
+new file mode 100644
+index 0000000..9695797
+--- /dev/null
++++ b/test/trafficRejoin.test.ts
+@@ -0,0 +1,27 @@
++import { describe, expect, it } from "vitest";
++import { generateCity, nodePos } from "../src/city/city";
++import { newCar } from "../src/sim/car";
++import { Traffic } from "../src/sim/traffic";
++
++describe("traffic rejoining the lane after a knock", () => {
++  it("treats a crossing it has not reached yet as ahead, so a roadblock there turns it round", () => {
++    const city = generateCity(11);
++    const traffic = new Traffic(city, 9, 1, { x: -999, z: -999 });
++    const t = traffic.cars[0];
++    const node = { i: city.i0 + 3, j: city.j0 + 2 };
++    const c = nodePos(city, node);
++    // Heading west in the right-hand lane, short of the crossing, just knocked.
++    // Far enough out that the game would still let a barrier go up there.
++    t.car = newCar({ x: c.x + 14, z: c.z - 3.4 }, Math.PI);
++    t.stunned = 1 / 60;
++    traffic.step(1 / 60, [], [], new Set());
++    // A roadblock goes up on the crossing in front of the car.
++    const h = city.roadWidth / 2 - 0.5;
++    const rects = [{ minX: c.x - h, maxX: c.x + h, minZ: c.z - h, maxZ: c.z + h }];
++    const closed = new Set([`${node.i},${node.j}`]);
++    const start = { ...t.car.pos };
++    for (let k = 0; k < 60 * 8; k++) traffic.step(1 / 60, [], rects, closed);
++    // It must not sit pressed against the barrier: it turns round and drives off.
++    expect(Math.hypot(t.car.pos.x - start.x, t.car.pos.z - start.z)).toBeGreaterThan(20);
++  });
++});
+-- 
+2.56.1
+
