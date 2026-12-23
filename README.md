@@ -47,12 +47,12 @@ stronger evidence is the Judge's: the saved presses break the rule on the old
 version and not on the new one, and none of the 50 variations break it on the
 new one.
 
-Files in [results/2026-12-23/](results/2026-12-23/):
-[REPORT.md](results/2026-12-23/REPORT.md),
-[run-log.jsonl](results/2026-12-23/run-log.jsonl),
-[film.mp4](results/2026-12-23/film.mp4) (a smaller copy of the film the tool
-made), [kill-test.mp4](results/2026-12-23/kill-test.mp4) and
-[fixes/](results/2026-12-23/fixes/) (the seven commits as patch files).
+Files in [runs/2026-12-23/](runs/2026-12-23/):
+[REPORT.md](runs/2026-12-23/REPORT.md),
+[run-log.jsonl](runs/2026-12-23/run-log.jsonl),
+[film.mp4](runs/2026-12-23/film.mp4) (a smaller copy of the film the tool
+made), [kill-test.mp4](runs/2026-12-23/kill-test.mp4) and
+[fixes/](runs/2026-12-23/fixes/) (the seven commits as patch files).
 
 ## How to run it
 
@@ -158,7 +158,7 @@ npm run kill-test              # with a stand-in Fixer
 npm run kill-test -- --real    # with the real Tirion, up to 15 minutes
 ```
 
-[results/2026-12-23/kill-test.mp4](results/2026-12-23/kill-test.mp4) is a
+[runs/2026-12-23/kill-test.mp4](runs/2026-12-23/kill-test.mp4) is a
 recording of the kill test with the real Tirion. The kill test uses the simple
 Judge and Referee, not the full ones (see
 [src/killtest/scenario.ts](src/killtest/scenario.ts)).
