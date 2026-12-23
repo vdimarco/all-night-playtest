@@ -2,11 +2,18 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
+import { bugLabel, roundId } from "../bugs/rounds.ts";
 import { isInside, projectPath } from "../safety/paths.ts";
-import { checkBranch, checkCommit, programPath } from "../safety/programs.ts";
+import { COMMIT_RE, checkBranch, checkCommit, programPath } from "../safety/programs.ts";
 
-/** Lines a commit message of this tool carries, so the log can be searched for a bug. */
-export const bugLine = (bug: string): string => `Bug: ${bug}`;
+/** Lines a commit message of this tool carries, so the log can be searched for a bug: "Bug: B001", "Bug: B001 (round 2)". */
+export const bugLine = (bug: string): string => `Bug: ${bugLabel(bug)}`;
+
+/** The bug (or round) a commit message names, from its bug line. */
+export function bugOfMessage(message: string): string | null {
+  const m = /^Bug: (B\d{3,6})(?: \(round (\d{1,2})\))?$/m.exec(message);
+  return m ? roundId(m[1]!, m[2] ? Number(m[2]) : 1) : null;
+}
 
 /** Files the worktree keeps for the Fixer that must never be committed. */
 const EXCLUDES = ["/.playtest/"];
@@ -118,6 +125,12 @@ export class GameRepo {
   commitsSince(base: string, branch: string): string[] {
     const out = this.git(["rev-list", "--reverse", `${checkCommit(base)}..${checkBranch(branch)}`]).trim();
     return out ? out.split("\n").map(checkCommit) : [];
+  }
+
+  /** Whether `version` is `commit` or comes after it; false for a version git does not know. */
+  contains(version: string, commit: string): boolean {
+    if (!COMMIT_RE.test(version) || !COMMIT_RE.test(commit)) return false;
+    return this.tryGit(["merge-base", "--is-ancestor", commit, version]) !== null;
   }
 
   message(sha: string): string {

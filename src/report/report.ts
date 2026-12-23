@@ -1,6 +1,7 @@
 import type { LogRead } from "../log/runLog.ts";
 import { bugsSection } from "./bugs.ts";
 import { capSection, nightsSection, rulesSection } from "./counts.ts";
+import { afterCloseSection, fixRatesSection } from "./fixes.ts";
 import { notCheckedSection, rejectedSection } from "./gaps.ts";
 import { processSection, runSection } from "./run.ts";
 
@@ -15,6 +16,6 @@ export function buildReport(log: LogRead): string {
   }
   return [
     ...TITLE, ...runSection(e), ...processSection(e), ...nightsSection(e), ...rulesSection(e),
-    ...bugsSection(e), ...capSection(e), ...rejectedSection(e), ...notCheckedSection(e, log.cutOff),
+    ...bugsSection(e), ...afterCloseSection(e), ...fixRatesSection(e), ...capSection(e), ...rejectedSection(e), ...notCheckedSection(e, log.cutOff),
   ].join("\n");
 }

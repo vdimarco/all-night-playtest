@@ -1,8 +1,9 @@
 import { type LeasedWork, type WorkQueue, WorkQueueError, type WorkQueueItem, createWorkQueue } from "@future-agi/omega-core";
-import { appendLog } from "../log/runLog.ts";
+import { appendLog, readLog } from "../log/runLog.ts";
 import type { Finding } from "../rules/types.ts";
 import { type Example, strength } from "./examples.ts";
 import { asHolder, holderIsGone, thisHolder } from "./holder.ts";
+import { MAX_ROUNDS, REOPENS, jobKey, roundId, sameCommit, splitJobKey } from "./rounds.ts";
 import { type Situation, situationText } from "./situation.ts";
 
 export const BUG_KIND = "bug";
@@ -37,10 +38,16 @@ export interface BugPayload {
 }
 
 export interface Reported {
+  /** The bug's round that holds this sighting: B001, or B001r2 after a reopen. */
   bug: string;
   key: string;
   isNew: boolean;
+  /** A closed round was opened again as this one. */
+  reopened?: boolean;
 }
+
+/** Whether a game version holds a commit (the commit or a descendant of it). */
+export type Contains = (version: string, commit: string) => boolean;
 
 export interface TakenBug {
   bug: string;
@@ -49,7 +56,7 @@ export interface TakenBug {
   payload: BugPayload;
 }
 
-/** Rule + place + style. The place is the situation, so one cause in many cities is one bug. */
+/** Rule + place + style. The place is the situation, so one cause in many cities is one bug. Never the seed or the night number. */
 export const bugKey = (f: Finding, s: Situation, style: string): string => `${f.rule}:${situationText(s)}:${style}`;
 
 export const bugNumber = (n: number): string => `B${String(n).padStart(3, "0")}`;
@@ -70,6 +77,8 @@ export interface BugQueueOptions {
   leaseMs?: number;
   workerId?: string;
   now?: () => number;
+  /** Whether a version holds a commit; without it only the same commit counts. */
+  contains?: Contains;
 }
 
 /** The night's bugs: one job per bug key in an omega work queue on a file, and a line in the run log per sighting. */
@@ -77,12 +86,14 @@ export class BugQueue {
   private readonly queue: WorkQueue;
   private readonly logPath: string;
   private readonly workerId: string;
+  private readonly contains: Contains;
 
   constructor(opts: BugQueueOptions) {
     const { filePath, leaseMs = DEFAULT_LEASE_MS, now } = opts;
     this.queue = createWorkQueue({ filePath, leaseVisibilityMs: leaseMs, ...(now ? { now } : {}) });
     this.logPath = opts.logPath;
     this.workerId = opts.workerId ?? `pid-${process.pid}`;
+    this.contains = opts.contains ?? sameCommit;
   }
 
   /** Every bug job, oldest first. */
@@ -91,26 +102,65 @@ export class BugQueue {
   }
 
   /**
-   * The bug's short number: its key's place among the keys in the order they
-   * were first queued. The log only grows, so the number never changes.
+   * The bug's short number for a job key: the bug key's place among the keys in the
+   * order they were first queued, with the round added from round 2 on (B001r2). The
+   * queue file only grows, so the number never changes.
    */
-  numberOf(key: string): string {
-    const keys = [...new Set(this.jobs().map((j) => j.idempotencyKey))];
+  numberOf(job: string): string {
+    const { key, round } = splitJobKey(job);
+    const keys = [...new Set(this.jobs().map((j) => splitJobKey(j.idempotencyKey).key))];
     const at = keys.indexOf(key);
     if (at < 0) throw new Error(`no bug with key ${key}`);
-    return bugNumber(at + 1);
+    return roundId(bugNumber(at + 1), round);
   }
 
-  /** Queue a finding as a bug, or count it again when its key is known. Logs a "find" line either way. */
+  /** The newest round of a bug key that has a job, 0 when none. */
+  private lastRound(key: string): number {
+    return Math.max(0, ...this.jobs().filter((j) => splitJobKey(j.idempotencyKey).key === key).map((j) => splitJobKey(j.idempotencyKey).round));
+  }
+
+  /**
+   * The closed round to open again for this sighting: done as committed or already
+   * fixed, with a closing commit the sighting's version holds, and rounds left.
+   * Rejected, needs V and the rest are never reopened.
+   */
+  private toReopen(key: string, round: number, version: string): { outcome: string; commit: string } | null {
+    if (round < 1 || round >= MAX_ROUNDS) return null;
+    const live = this.queue.getLiveByIdempotencyKey(jobKey(key, round));
+    if (live?.state !== "done") return null;
+    const outcome = live.result?.outcome;
+    const commit = live.result?.commit;
+    if (typeof outcome !== "string" || !REOPENS.has(outcome) || typeof commit !== "string") return null;
+    return this.contains(version, commit) ? { outcome, commit } : null;
+  }
+
+  /**
+   * Queue a finding as a bug, or count it again when its key is known. Logs a "find"
+   * line either way. A closed bug found again on a version that holds its closing
+   * commit is opened again as a new round with this recording, and logged "reopened".
+   */
   report(found: Found): Reported {
     const key = bugKey(found.finding, found.situation, found.style);
+    const last = this.lastRound(key);
+    const reopen = this.toReopen(key, last, found.gameCommit);
+    const round = reopen ? last + 1 : Math.max(1, last);
+    const job = jobKey(key, round);
     const payload = payloadOf(found) as unknown as Json;
-    const { deduped } = this.queue.enqueue({ idempotencyKey: key, kind: BUG_KIND, payload, maxAttempts: MAX_ATTEMPTS });
-    const bug = this.numberOf(key);
+    const { deduped } = this.queue.enqueue({ idempotencyKey: job, kind: BUG_KIND, payload, maxAttempts: MAX_ATTEMPTS });
+    const bug = this.numberOf(job);
     const { rule, seconds: findingSeconds, detail } = found.finding;
-    const data = { ...exampleOf(key, found), rule, findingSeconds, detail } as unknown as Record<string, unknown>;
-    appendLog(this.logPath, { step: "find", result: deduped ? "again" : "new", bug, data });
-    return { bug, key, isNew: !deduped };
+    const data = { ...exampleOf(key, found), rule, findingSeconds, detail, version: found.gameCommit } as unknown as Record<string, unknown>;
+    const result = reopen && !deduped ? "reopened" : deduped ? "again" : "new";
+    appendLog(this.logPath, { step: "find", result, bug, data });
+    if (reopen && !deduped) this.logReopen(key, bug, round, found.gameCommit, reopen);
+    return { bug, key, isNew: !deduped && !reopen, ...(reopen && !deduped ? { reopened: true } : {}) };
+  }
+
+  /** The "reopened" line: times the key was found in all, the version, and the commit that had closed it. */
+  private logReopen(key: string, bug: string, round: number, version: string, closed: { outcome: string; commit: string }): void {
+    const count = readLog(this.logPath).entries.filter((e) => e.step === "find" && e.data?.key === key).length;
+    const of = roundId(bug.replace(/r\d+$/, ""), round - 1);
+    appendLog(this.logPath, { step: "bug", result: "reopened", bug, data: { of, round, key, count, version, commit: closed.commit, closedAs: closed.outcome } });
   }
 
   /** Give back leases whose holder process on this host is gone, so they can be taken now. */

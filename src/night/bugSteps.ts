@@ -10,7 +10,8 @@ import { DEFAULT_SHRINK_LIMITS, sameBug } from "../shrink/shrink.ts";
 import { type BugState, type Blocked, type Outcome, bugDir, mustState, readRecording, updateState } from "./bugState.ts";
 import type { RunFiles } from "./files.ts";
 import { type FixerResult, LIMIT_ERROR_RE, runFixer } from "./fixer.ts";
-import { type GameRepo, bugLine } from "./gameRepo.ts";
+import { type GameRepo, bugLine, bugOfMessage } from "./gameRepo.ts";
+import { bugLabel, splitJobKey } from "../bugs/rounds.ts";
 import { fixerPrompt } from "./prompt.ts";
 import type { NightSettings } from "./settings.ts";
 import { FIX_FOLDERS, type Judge } from "./steps/judge.ts";
@@ -66,7 +67,6 @@ async function breaksOn(checkout: string, rec: Recording, want: Finding): Promis
   return findings.find((f) => sameBug(want, f, DEFAULT_SHRINK_LIMITS.sameMetres)) ?? null;
 }
 
-const bugIn = (message: string): string | null => /^Bug: (B\d{3,6})$/m.exec(message)?.[1] ?? null;
 
 /** The first commit tonight after which the recording no longer breaks the rule. */
 async function fixedBy(ctx: NightContext, rec: Recording, want: Finding): Promise<{ by: string | null; commit: string | null }> {
@@ -74,7 +74,7 @@ async function fixedBy(ctx: NightContext, rec: Recording, want: Finding): Promis
     const wt = join(ctx.files.worktrees, `check-${sha.slice(0, 12)}`);
     ctx.repo.addDetached(wt, sha);
     try {
-      if (!(await breaksOn(wt, rec, want))) return { by: bugIn(ctx.repo.message(sha)), commit: sha };
+      if (!(await breaksOn(wt, rec, want))) return { by: bugOfMessage(ctx.repo.message(sha)), commit: sha };
     } finally {
       ctx.repo.removeWorktree(wt);
     }
@@ -85,12 +85,16 @@ async function fixedBy(ctx: NightContext, rec: Recording, want: Finding): Promis
 /**
  * Replay on the tip of playtest/<date>. When the rule no longer breaks there, log
  * "already fixed" with the bug whose commit did it and close the bug. Else the tip's finding.
+ * The closing commit is that commit, or the tip when none of tonight's commits is found;
+ * a later sighting on a version that holds it reopens the bug.
  */
 async function onTip(ctx: NightContext, s: BugState, rec: Recording, want: Finding, before: string): Promise<Finding | StepOut> {
   const now = await breaksOn(ctx.repo.dir, rec, want);
   if (now) return now;
   const by = await fixedBy(ctx, rec, want);
-  log(ctx, "already-fixed", "closed", s.bug, { before, by: by.by, commit: by.commit });
+  const commit = by.commit ?? ctx.repo.sha(ctx.branch);
+  log(ctx, "already-fixed", "closed", s.bug, { before, by: by.by, commit, key: splitJobKey(s.key).key });
+  updateState(ctx.files, s.bug, { commit });
   return close(ctx, s, "already-fixed");
 }
 
@@ -293,7 +297,7 @@ function commitMessage(s: BugState): string {
   const p = s.payload;
   const changed = s.changed ?? "no description";
   return [
-    `Fix ${s.bug}, ${p.finding.rule}: ${changed.slice(0, 60)}`,
+    `Fix ${bugLabel(s.bug)}, ${p.finding.rule}: ${changed.slice(0, 60)}`,
     "",
     bugLine(s.bug),
     `Rule: ${p.finding.rule}`,

@@ -15,7 +15,7 @@
     "workers": 4,
     "batch": 32,
     "firstSeed": 1,
-    "nights": [1, 4, 8],
+    "nights": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
     "styles": ["careful", "clumsy", "on-foot", "random"],
     "maxNights": null
   },
@@ -30,5 +30,5 @@
     "judgeVariations": 50,
     "judgeWorkers": 4
   },
-  "coach": { "coach": "agent", "afterNights": 256, "perNight": 4 }
+  "coach": { "coach": "agent", "afterNights": 4000, "perNight": 12 }
 }

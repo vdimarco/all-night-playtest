@@ -1,8 +1,10 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { BugQueue } from "../bugs/queue.ts";
-import { type LogEntry, appendLog } from "../log/runLog.ts";
+import { AFTER, holdsOf, sinceClose } from "../bugs/after.ts";
+import type { BugQueue, Contains } from "../bugs/queue.ts";
+import { sameCommit } from "../bugs/rounds.ts";
+import { type LogEntry, appendLog, readLog } from "../log/runLog.ts";
 import { scan } from "../scan/scan.ts";
 import type { ScanResult, ScanTask } from "../scan/types.ts";
 import { type Style, styleByName } from "../players/settings.ts";
@@ -51,6 +53,8 @@ export interface PlayersOptions {
   extraStyles?: readonly Style[];
   /** Nights each style has played, from the log (nightsByStyle). */
   byStyle?: ReadonlyMap<string, number>;
+  /** Whether a version holds a commit (git); without it only the same commit counts. */
+  contains?: Contains;
 }
 
 /** Plays nights in worker threads and puts every finding in the queue. Always plays the game folder's current tip. */
@@ -114,9 +118,36 @@ export class Players {
       commit = r.recording?.gameCommit ?? commit;
       findings += this.save(r, commit);
     }
+    this.logBatch(tasks, summary.commit, findings, summary.wallSeconds);
+  }
+
+  private readonly containsCache = new Map<string, boolean>();
+
+  /** Whether the version holds the commit, asked once per pair. */
+  private contains = (version: string, commit: string): boolean => {
+    const k = `${version} ${commit}`;
+    let v = this.containsCache.get(k);
+    if (v === undefined) {
+      v = (this.o.contains ?? sameCommit)(version, commit);
+      this.containsCache.set(k, v);
+    }
+    return v;
+  };
+
+  /**
+   * Count a batch played on `version` and log it with the fixes that version holds,
+   * so the report can count nights per version before and after each fix. Then log,
+   * for each bug closed as already fixed, the nights played since on versions that
+   * hold its closing commit.
+   */
+  logBatch(tasks: readonly ScanTask[], version: string, findings: number, seconds: number): void {
+    const log = this.o.files.log;
     this.played += tasks.length;
-    const data = { from: this.played - tasks.length, next: this.played, nights: tasks.length, perStyle: perStyle(tasks), findings, seconds: Math.round(summary.wallSeconds * 10) / 10 };
-    appendLog(this.o.files.log, { step: PLAY, result: "batch", data });
+    const holds = holdsOf(readLog(log).entries, version, this.contains);
+    const data = { from: this.played - tasks.length, next: this.played, nights: tasks.length, perStyle: perStyle(tasks), findings, seconds: Math.round(seconds * 10) / 10, version, holds };
+    appendLog(log, { step: PLAY, result: "batch", data });
+    const since = sinceClose(readLog(log).entries, this.contains);
+    if (Object.keys(since).length) appendLog(log, { step: AFTER.step, result: AFTER.notSeen, data: { bugs: since as unknown as Record<string, unknown> } });
   }
 
   /**

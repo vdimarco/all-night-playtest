@@ -30,6 +30,8 @@ export interface ScanSummary {
   perRule: Record<RuleName, number>;
   endPhases: Record<string, number>;
   results: ScanResult[];
+  /** The game version the scan loaded: its short commit, or "unknown". */
+  commit: string;
 }
 
 export function scanTasks(seeds: number[], nights: number[], styles: string[]): ScanTask[] {
@@ -55,7 +57,7 @@ function runWorker(data: WorkerData, tasks: ScanTask[], results: ScanResult[], o
   });
 }
 
-function summarize(results: ScanResult[], wallSeconds: number): ScanSummary {
+function summarize(results: ScanResult[], wallSeconds: number, commit: string): ScanSummary {
   const perRule = Object.fromEntries(RULE_NAMES.map((r) => [r, 0])) as Record<RuleName, number>;
   const endPhases: Record<string, number> = {};
   for (const r of results) {
@@ -64,7 +66,7 @@ function summarize(results: ScanResult[], wallSeconds: number): ScanSummary {
   }
   // Same order whatever order the workers finished in.
   results.sort((a, b) => a.task.seed - b.task.seed || a.task.night - b.task.night || byCodeUnit(a.task.style, b.task.style));
-  return { nights: results.length, wallSeconds, nightsPerSecond: results.length / wallSeconds, perRule, endPhases, results };
+  return { nights: results.length, wallSeconds, nightsPerSecond: results.length / wallSeconds, perRule, endPhases, results, commit };
 }
 
 /** Play every seed, night and style across worker threads. */
@@ -77,5 +79,5 @@ export async function scan(opts: ScanOptions): Promise<ScanSummary> {
   const data: WorkerData = { checkout: loaded.checkout, cacheDir, ...(opts.vitals ? { vitals: true } : {}) };
   const t0 = performance.now();
   await Promise.all(Array.from({ length: count }, () => runWorker(data, tasks, results, opts.onResult)));
-  return summarize(results, (performance.now() - t0) / 1000);
+  return summarize(results, (performance.now() - t0) / 1000, loaded.commit);
 }

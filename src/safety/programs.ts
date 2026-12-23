@@ -40,8 +40,9 @@ export function fixerProgramPath(name: FixerProgram): string {
 }
 
 export const COMMIT_RE = /^[0-9a-f]{7,40}$/;
-const BRANCH_RE = /^playtest\/\d{4}-\d{2}-\d{2}(-B\d{3,6})?$/;
-const BUG_RE = /^B\d{3,6}$/;
+const BRANCH_RE = /^playtest\/\d{4}-\d{2}-\d{2}(-B\d{3,6}(r\d{1,2})?)?$/;
+/** A bug, or a later round of one: B001, B001r2. */
+const BUG_RE = /^B\d{3,6}(r\d{1,2})?$/;
 
 function checked(re: RegExp, what: string, value: unknown): string {
   if (typeof value !== "string" || !re.test(value)) throw new Error(`not a valid ${what}`);

@@ -76,7 +76,7 @@ function nightOf(files: RunFiles, hours: number, fixer: NightSettings["fixer"]):
 async function cleanWorktrees(ctx: NightContext, flows: BugWorkflows): Promise<void> {
   const keep = new Set<string>();
   for (const p of ctx.repo.worktreesUnder(ctx.files.worktrees)) {
-    const bug = /^(B\d{3,6})-a\d+$/.exec(basename(p))?.[1];
+    const bug = /^(B\d{3,6}(?:r\d{1,2})?)-a\d+$/.exec(basename(p))?.[1];
     if (bug && (await flows.unfinished(bug))) keep.add(p);
   }
   const removed = removeWorktrees(ctx, (p) => !keep.has(p));
@@ -114,14 +114,15 @@ export async function runNight(o: NightOptions): Promise<StopReason> {
   const files = runFiles(settings.runDir);
   prepare(settings, files);
   const lock = takeLock(files.lock);
-  const queue = new BugQueue({ filePath: files.queue, logPath: files.log });
+  const repo = new GameRepo(settings.game.dir);
+  const contains = (version: string, commit: string): boolean => repo.contains(version, commit);
+  const queue = new BugQueue({ filePath: files.queue, logPath: files.log, contains });
   let players: Players | null = null;
   // The heartbeat runs from here to the end, whatever else runs: long work is in worker threads.
   const stopBeat = startHeartbeat(files.log, () => ({ nights: players?.played ?? 0 }), o.heartbeatMs);
   try {
     if (lock.tookOverFrom !== null) appendLog(files.log, { step: "lock", result: "taken-over", data: { deadPid: lock.tookOverFrom } });
     const night = nightOf(files, o.hours, settings.fixer);
-    const repo = new GameRepo(settings.game.dir);
     const branch = `playtest/${night.date}`;
     repo.useNightBranch(branch, settings.game.baseCommit);
     await repo.addExcludes();
@@ -131,7 +132,7 @@ export async function runNight(o: NightOptions): Promise<StopReason> {
     await cleanWorktrees(ctx, flows);
     const entries = readLog(files.log).entries;
     const saved = savedStyles(settings, files);
-    const p = new Players({ settings: settings.players, files, gameDir: repo.dir, queue, start: playedSoFar(entries), ...saved });
+    const p = new Players({ settings: settings.players, files, gameDir: repo.dir, queue, start: playedSoFar(entries), contains, ...saved });
     players = p;
     const until = Date.parse(night.endsAt);
     const stopCoach = coachFor({ settings, files, night, provider, queue, players: p, saved: saved.extraStyles }).start(until, o.stop, () => p.done);
