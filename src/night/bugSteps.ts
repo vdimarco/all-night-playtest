@@ -16,7 +16,7 @@ import { fixerPrompt } from "./prompt.ts";
 import type { NightSettings } from "./settings.ts";
 import { FIX_FOLDERS, type Judge } from "./steps/judge.ts";
 import type { FilmCrew } from "./steps/film.ts";
-import { type Referee, type RefereeAnswer, RefereeUnavailableError } from "./steps/referee.ts";
+import { type Referee, type RefereeAnswer, RefereeOffSchemaError, RefereeUnavailableError } from "./steps/referee.ts";
 import { UNAVAILABLE, failsInARow, retryAfter } from "../referee/retry.ts";
 import { killStrays } from "./strays.ts";
 import { LOG, type NightInfo, fixerRunsTonight, fixerStartsFor, judgedAttempts, lastRejection, verdictOfLastRun } from "./tally.ts";
@@ -148,12 +148,31 @@ export async function shrinkStep(ctx: NightContext, bug: string): Promise<StepOu
  * put the bug back, no attempt used, to try again after a minute, or ten minutes
  * once three calls in a row (any bugs) have failed.
  */
-function refereeUnavailable(ctx: NightContext, bug: string, error: string): never {
+const REFEREE_UNAVAILABLE = "referee unavailable";
+export const REFEREE_OFF_SCHEMA = "referee answer off the schema";
+/** Rounds of answers off the schema (two asks each) a bug gets before it is closed as "needs V". */
+export const REFEREE_SCHEMA_TRIES = 3;
+
+function refereeUnavailable(ctx: NightContext, bug: string, error: string, why = REFEREE_UNAVAILABLE, extra: Record<string, unknown> = {}): never {
   const inARow = failsInARow(readLog(ctx.files.log).entries, "referee") + 1;
   const wait = retryAfter(inARow);
-  log(ctx, "referee", UNAVAILABLE, bug, { reason: "referee unavailable", error, inARow, ...wait });
-  updateState(ctx.files, bug, { waitSeconds: wait.waitSeconds, why: "referee unavailable" });
+  log(ctx, "referee", UNAVAILABLE, bug, { reason: why, error, ...extra, inARow, ...wait });
+  updateState(ctx.files, bug, { waitSeconds: wait.waitSeconds, why });
   block(ctx, bug, "unavailable");
+}
+
+/**
+ * The Referee answered off the schema twice: no verdict, so like a failed call the bug
+ * goes back to wait, with the start of each answer in the log. The third time, it is
+ * closed as "needs V" with that reason.
+ */
+function refereeOffSchema(ctx: NightContext, s: BugState, e: RefereeOffSchemaError): StepOut {
+  const earlier = readLog(ctx.files.log).entries.filter((x) => x.step === "referee" && x.bug === s.bug && x.result === UNAVAILABLE && x.data?.reason === REFEREE_OFF_SCHEMA).length;
+  const tries = earlier + 1;
+  if (tries < REFEREE_SCHEMA_TRIES) refereeUnavailable(ctx, s.bug, e.message, REFEREE_OFF_SCHEMA, { answers: e.answers, tries });
+  const reason = `the Referee's answers did not match the schema in ${tries} tries of two asks each`;
+  log(ctx, "referee", "needs V", s.bug, { reason, answers: e.answers, tries });
+  return close(ctx, s, "needs-v");
 }
 
 export async function refereeStep(ctx: NightContext, bug: string): Promise<StepOut> {
@@ -166,6 +185,7 @@ export async function refereeStep(ctx: NightContext, bug: string): Promise<StepO
   try {
     a = await ctx.referee.decide({ bug, finding, situation: p.situation, seed: p.seed, night: p.night, style: p.style, code, map });
   } catch (e) {
+    if (e instanceof RefereeOffSchemaError) return refereeOffSchema(ctx, s, e);
     if (!(e instanceof RefereeUnavailableError)) throw e;
     refereeUnavailable(ctx, bug, e.message);
   }

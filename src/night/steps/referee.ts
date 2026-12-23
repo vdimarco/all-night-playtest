@@ -18,13 +18,26 @@ export interface RefereeInput {
 
 export interface RefereeAnswer {
   verdict: Verdict;
-  /** One reason, at most 200 characters. */
+  /** One reason, at most 200 characters (a longer one is cut at a word end). */
   reason: string;
 }
 
 /** The Referee could not be asked (the call failed): no verdict, the bug is tried again later. */
 export class RefereeUnavailableError extends Error {
-  readonly code = "referee_unavailable";
+  readonly code: string = "referee_unavailable";
+}
+
+/**
+ * The Referee answered, but off the schema twice: no verdict either. It is treated
+ * like a failed call; `answers` keeps the start of each answer for the log.
+ */
+export class RefereeOffSchemaError extends RefereeUnavailableError {
+  override readonly code: string = "referee_off_schema";
+  readonly answers: string[];
+  constructor(answers: string[]) {
+    super("the Referee's answer did not match the schema twice");
+    this.answers = answers;
+  }
 }
 
 /**

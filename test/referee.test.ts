@@ -5,7 +5,8 @@ import type { RefereeInput } from "../src/night/steps/referee.ts";
 import { FIXER_ENV_NAMES } from "../src/night/fixer.ts";
 import { type Spawner, claudeArgs, claudeProvider, resultOf } from "../src/referee/claudeProvider.ts";
 import { textMap } from "../src/referee/context.ts";
-import { agentReferee, parseAnswer, refereePrompt } from "../src/referee/referee.ts";
+import { ANSWER_SCHEMA, REFEREE_INSTRUCTIONS, agentReferee, parseAnswer, refereePrompt } from "../src/referee/referee.ts";
+import { RefereeOffSchemaError, RefereeUnavailableError } from "../src/night/steps/referee.ts";
 import { byCodeUnit } from "../src/util/order.ts";
 import { unfenced } from "../src/util/text.ts";
 import type { Frame } from "../src/world/frame.ts";
@@ -40,26 +41,51 @@ test("the Referee runs as an Omega agent with no tools and returns the schema's 
   assert.equal(p.asked[0]!.tools.length, 0, "no tools offered");
 });
 
-test("an answer off the schema is asked again once, then becomes needs V", async () => {
+test("an answer off the schema is asked again once; a second miss is no verdict but an error with the start of both answers", async () => {
   const p = fakeProvider(["it is a bug", '{"verdict":"intended","reason":"by design"}']);
   assert.deepEqual(await agentReferee(p).decide(INPUT), { verdict: "intended", reason: "by design" });
   assert.equal(p.asked.length, 2);
-  const q = fakeProvider(["nope", '{"verdict":"maybe","reason":"x"}']);
-  assert.equal((await agentReferee(q).decide(INPUT)).verdict, "needs V");
+  const q = fakeProvider(["n".repeat(400), '{"verdict":"maybe","reason":"x"}']);
+  const err = await agentReferee(q).decide(INPUT).then(() => null, (e: unknown) => e);
+  assert.ok(err instanceof RefereeOffSchemaError, String(err));
+  assert.ok(err instanceof RefereeUnavailableError, "treated like a failed call");
+  assert.deepEqual(err.answers, ["n".repeat(300), '{"verdict":"maybe","reason":"x"}'], "the first 300 characters of each, as data");
   assert.equal(q.asked.length, 2, "asked again only once");
   const broken = fakeProvider([]);
   await assert.rejects(agentReferee(broken).decide(INPUT), { name: "Error", message: /no more answers/ }, "a failed call is no verdict");
 });
 
-test("the schema: verdict from the list, one reason of at most 200 characters, nothing else", () => {
+test("the schema: verdict from the list, one reason of up to 1,000 characters kept as at most 200, nothing else", () => {
   assert.deepEqual(parseAnswer('```json\n{"verdict":"needs V","reason":"unclear"}\n```'), { verdict: "needs V", reason: "unclear" });
-  assert.equal(parseAnswer(`{"verdict":"bug","reason":"${"x".repeat(201)}"}`), null);
+  // The trial run's reasons were 195 to 242 characters: each is a verdict now.
+  for (const n of [195, 200, 219, 202, 242]) {
+    const reason = `${"word ".repeat(n).slice(0, n - 1)}.`;
+    const a = parseAnswer(JSON.stringify({ verdict: "bug", reason }));
+    assert.equal(a?.verdict, "bug", `${n}`);
+    assert.ok(a!.reason.length <= 200);
+    if (n <= 200) assert.equal(a!.reason, reason);
+    else assert.match(a!.reason, /^(word )*word…$/, "cut at a word end");
+  }
+  assert.equal(parseAnswer(JSON.stringify({ verdict: "bug", reason: "x".repeat(1000) }))?.reason, `${"x".repeat(199)}…`, "one long word is cut where it must be");
+  assert.equal(parseAnswer(`{"verdict":"bug","reason":"${"x".repeat(1001)}"}`), null);
+  assert.equal(parseAnswer('{"verdict":"Bug","reason":"r"}'), null, "the verdict is exactly one of the three");
   assert.equal(parseAnswer('{"verdict":"bug","reason":""}'), null);
   assert.equal(parseAnswer('{"verdict":"bug","reason":"r","extra":1}'), null);
   assert.equal(parseAnswer('["bug"]'), null);
   assert.deepEqual(parseAnswer('```\n{"reason":"r","verdict":"bug"}\n```'), { verdict: "bug", reason: "r" });
   assert.equal(parseAnswer('```json {"verdict":"bug","reason":"r"}'), null, "an unclosed fence is not unwrapped");
   assert.equal(parseAnswer('{"verdict":"bug","verdict ":"x"}'), null);
+});
+
+test("the instructions say what each verdict means and ask for a short reason", () => {
+  assert.match(REFEREE_INSTRUCTIONS, /owner's list of things that must never happen/);
+  assert.match(REFEREE_INSTRUCTIONS, /"bug": the rule was really broken in the game, whatever the cause/);
+  assert.match(REFEREE_INSTRUCTIONS, /"intended": the game's code shows .* on purpose/);
+  assert.match(REFEREE_INSTRUCTIONS, /"needs V": only when the data does not show whether the rule was broken at all/);
+  assert.match(REFEREE_INSTRUCTIONS, /Not knowing the exact cause is never a reason for "needs V": the Fixer finds the cause/);
+  assert.match(REFEREE_INSTRUCTIONS, /one short sentence, at most 25 words/);
+  assert.equal(ANSWER_SCHEMA.properties.reason.description, "one short sentence, at most 25 words");
+  assert.equal(ANSWER_SCHEMA.additionalProperties, false);
 });
 
 test("a long answer of fence marks and spaces is read in linear time", () => {

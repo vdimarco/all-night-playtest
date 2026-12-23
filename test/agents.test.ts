@@ -10,7 +10,7 @@ import { BugLoop } from "../src/night/bugLoop.ts";
 import { type NightContext, StepBlockedError, refereeStep } from "../src/night/bugSteps.ts";
 import { readState, saveState } from "../src/night/bugState.ts";
 import { runFiles } from "../src/night/files.ts";
-import { type Referee, RefereeUnavailableError } from "../src/night/steps/referee.ts";
+import { type Referee, RefereeOffSchemaError, RefereeUnavailableError } from "../src/night/steps/referee.ts";
 import type { BugWorkflows } from "../src/night/workflow.ts";
 import { styleByName } from "../src/players/settings.ts";
 import { type Spawner, claudeArgs, claudeProvider } from "../src/referee/claudeProvider.ts";
@@ -161,6 +161,34 @@ test("2: the third failed call in a row waits 10 minutes; only a real answer clo
   saveState(s.files, { ...state, blocked: null });
   const out = await refereeStep(s.ctx, "B001");
   assert.deepEqual(out, { bug: "B001", next: "stop", outcome: "needs-v" });
+  assert.equal(readState(s.files, "B001")?.outcome, "needs-v");
+  s.queue.close();
+});
+
+test("2: answers off the schema twice are no verdict: put back like a failed call, and only the third time needs V", { skip: !existsSync(join(GAME, "src/sim/game.ts")) }, async () => {
+  const offSchema: Referee = { decide: async () => { throw new RefereeOffSchemaError(["it is a bug", "x".repeat(300)]); } };
+  const s = await refereeSetup(offSchema);
+  await oneTurn(new BugLoop(s.ctx, s.queue, s.flows));
+  assert.equal(s.queue.jobs()[0]!.state, "queued", "put back in the queue");
+  for (const tries of [1, 2]) {
+    if (tries > 1) await assert.rejects(refereeStep(s.ctx, "B001"), StepBlockedError);
+    const line = readLog(s.files.log).entries.findLast((e) => e.step === "referee")!;
+    assert.equal(line.result, "unavailable");
+    assert.equal(line.data?.reason, "referee answer off the schema");
+    assert.deepEqual(line.data?.answers, ["it is a bug", "x".repeat(300)], "the answers' start is logged as data");
+    assert.equal(line.data?.tries, tries);
+    assert.equal(line.data?.waitSeconds, 60, "waits like a failed call");
+    const state = readState(s.files, "B001")!;
+    assert.equal(state.outcome, undefined, "not closed");
+    saveState(s.files, { ...state, blocked: null });
+  }
+  // Another bug's misses do not count toward this one.
+  appendLog(s.files.log, { step: "referee", result: "unavailable", bug: "B009", data: { reason: "referee answer off the schema" } });
+  const out = await refereeStep(s.ctx, "B001");
+  assert.deepEqual(out, { bug: "B001", next: "stop", outcome: "needs-v" });
+  const last = readLog(s.files.log).entries.findLast((e) => e.step === "referee")!;
+  assert.equal(last.result, "needs V");
+  assert.match(String(last.data?.reason), /did not match the schema in 3 tries/);
   assert.equal(readState(s.files, "B001")?.outcome, "needs-v");
   s.queue.close();
 });

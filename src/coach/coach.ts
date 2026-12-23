@@ -3,6 +3,7 @@ import { oneLine } from "../night/fixer.ts";
 import { agentErrorText } from "../referee/claudeProvider.ts";
 import { STYLE_NAMES, type StyleSettings } from "../players/settings.ts";
 import { RULE_TEXT } from "../night/prompt.ts";
+import { answerStart } from "../util/text.ts";
 import { COACH_SCHEMA, type CoachStyle, checkCoachAnswer } from "./answer.ts";
 import type { StyleRecord } from "./stats.ts";
 
@@ -73,7 +74,7 @@ async function ask(provider: ModelProvider, prompt: string): Promise<string> {
 async function askChecked(provider: ModelProvider, prompt: string, taken: ReadonlySet<string>, rejected: Rejection[]): Promise<CoachStyle | null> {
   const answer = await ask(provider, prompt);
   const checked = checkCoachAnswer(answer, taken);
-  if (!checked.style) rejected.push({ errors: checked.errors, answer: answer.slice(0, 500) });
+  if (!checked.style) rejected.push({ errors: checked.errors, answer: answerStart(answer) });
   return checked.style;
 }
 

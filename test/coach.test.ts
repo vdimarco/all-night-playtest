@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ModelProvider, ModelRequest } from "@future-agi/omega-core";
-import { checkCoachAnswer } from "../src/coach/answer.ts";
+import { COACH_SCHEMA, checkCoachAnswer } from "../src/coach/answer.ts";
 import { type Coach, type CoachInput, agentCoach } from "../src/coach/coach.ts";
 import { CoachLoop } from "../src/coach/loop.ts";
 import { nightsWithoutNews } from "../src/coach/stats.ts";
@@ -100,6 +100,21 @@ test("each kind of bad settings is rejected, not repaired", () => {
   assert.equal(checkCoachAnswer(`\`\`\`json\n${answer()}\n\`\`\``, taken).style?.name, "wall-hugger", "a code fence round the JSON is allowed");
 });
 
+test("the Coach's reason: one short sentence asked for, up to 1,000 characters accepted and cut to 200 at a word end", () => {
+  const taken = new Set<string>();
+  const long = `It ${"gets out against walls ".repeat(20).trim()}.`;
+  assert.ok(long.length > 200 && long.length < 1000);
+  const reason = checkCoachAnswer(answer({ reason: long }), taken).style!.reason;
+  assert.ok(reason.length <= 200, `${reason.length}`);
+  assert.ok(reason.endsWith("…"), reason);
+  const body = reason.slice(0, -1);
+  assert.ok(long.startsWith(body) && long[body.length] === " ", "cut at a word end");
+  const short = "It gets out against walls far more often than on-foot does.";
+  assert.equal(checkCoachAnswer(answer({ reason: short }), taken).style!.reason, short, "a short reason is kept whole");
+  assert.deepEqual(checkCoachAnswer(answer({ reason: `${"x ".repeat(500)}y` }), taken).errors, ["reason must be one short sentence, at most 25 words"]);
+  assert.match(JSON.stringify(COACH_SCHEMA.properties.reason), /at most 25 words/);
+});
+
 test("code in place of settings is rejected", () => {
   const code = "export function play(world) {\n  return { throttle: 1, steer: Math.sin(world.t) };\n}";
   assert.match(checkCoachAnswer(code, new Set()).errors[0]!, /not one JSON object.*never code/);
@@ -118,6 +133,9 @@ test("a rejected answer is asked again once with its errors; a second miss keeps
   assert.equal(kept.style, null);
   assert.equal(q.asked.length, 2, "asked again only once");
   assert.equal(kept.rejected.length, 2);
+  const huge = `${"z".repeat(400)}`;
+  const cut = await agentCoach(fakeProvider([huge, huge])).write(INPUT);
+  assert.equal(cut.rejected[0]!.answer, "z".repeat(300), "the first 300 characters of a rejected answer are kept for the log");
   await assert.rejects(agentCoach(fakeProvider([])).write(INPUT), /no more answers/, "a failed call is no Coach answer");
 });
 

@@ -1,7 +1,8 @@
 import { SETTINGS_SCHEMA, type StyleSettings, validateSettings } from "../players/settings.ts";
 import { STYLE_NAME_RE } from "../record/recording.ts";
-import { unfenced } from "../util/text.ts";
+import { MAX_ANSWER_REASON, cutAtWord, unfenced } from "../util/text.ts";
 
+/** The reason as kept: a longer one (up to MAX_ANSWER_REASON) is cut at a word end. */
 export const MAX_COACH_REASON = 200;
 
 /** A playing style the Coach wrote. */
@@ -23,7 +24,7 @@ export const COACH_SCHEMA = {
   required: ["name", "reason", "settings"],
   properties: {
     name: { type: "string", pattern: STYLE_NAME_RE.source, description: "a new style name, not one already played" },
-    reason: { type: "string", minLength: 1, maxLength: MAX_COACH_REASON, description: "one sentence" },
+    reason: { type: "string", minLength: 1, maxLength: MAX_ANSWER_REASON, description: "one short sentence, at most 25 words" },
     settings: {
       type: "object",
       additionalProperties: false,
@@ -55,7 +56,7 @@ function nameErrors(v: unknown, taken: ReadonlySet<string>): string[] {
 
 function reasonErrors(v: unknown): string[] {
   if (typeof v !== "string" || !v.trim()) return ["reason must be a sentence"];
-  if (v.length > MAX_COACH_REASON) return [`reason must be at most ${MAX_COACH_REASON} characters`];
+  if (v.length > MAX_ANSWER_REASON) return ["reason must be one short sentence, at most 25 words"];
   return /\n|[.!?]\s+\S/.test(v.trim()) ? ["reason must be one sentence"] : [];
 }
 
@@ -74,5 +75,5 @@ export function checkCoachAnswer(text: string, taken: ReadonlySet<string>): Chec
   const o = v as Record<string, unknown>;
   const errors = [...keyErrors(o), ...nameErrors(o.name, taken), ...reasonErrors(o.reason), ...validateSettings(o.settings)];
   if (errors.length) return { style: null, errors };
-  return { style: { name: o.name as string, reason: (o.reason as string).trim(), settings: { ...(o.settings as StyleSettings) } }, errors: [] };
+  return { style: { name: o.name as string, reason: cutAtWord((o.reason as string).trim(), MAX_COACH_REASON), settings: { ...(o.settings as StyleSettings) } }, errors: [] };
 }
